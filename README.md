@@ -26,5 +26,5 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 - 1s = 100, 5s = 50; 3 of a kind = face × 100 (three 1s = 1000); 4 of a kind = 2× three-of-a-kind; Farkle 5 of a kind = 3×.
 - A full set wins instantly: Bones five of a kind, Farkle six of a kind.
 - Farkle extras: three pairs = 1500, straight 1–6 = 1500, two triplets = 2500.
-- Once on the board, you may always steal leftover dice from the player before you — even if that would go over 10,000. An overshooting steal busts: you score nothing, and the stolen points are gone (so you can burn a bank to block a win).
-- First to **exactly 10,000** wins.
+- Host sets the game limit (default **100,000**, at least 2× the on-the-board minimum). First to that score **exactly** wins.
+- Once on the board, you may always steal leftover dice from the player before you — even if that would go over the limit. An overshooting steal busts: you score nothing, and the stolen points are gone (so you can burn a bank to block a win).

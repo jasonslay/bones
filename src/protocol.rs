@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const WIN_SCORE: u32 = 10_000;
+/// Default first-to score. Hosts can raise/lower it in the lobby.
+pub const DEFAULT_WIN_SCORE: u32 = 100_000;
 pub const BONES_BOARD_THRESHOLD: u32 = 1_000;
 pub const FARKLE_BOARD_THRESHOLD: u32 = 500;
 pub const BONES_DICE_COUNT: usize = 5;
@@ -63,6 +64,9 @@ pub enum ClientMessage {
         /// Omitted by older clients; the server then uses the mode default.
         #[serde(default)]
         board_threshold: Option<u32>,
+        /// First-to score. Omitted by older clients; the server keeps the room value.
+        #[serde(default)]
+        win_score: Option<u32>,
     },
     StartGame,
     Roll {
@@ -120,6 +124,7 @@ pub struct GameView {
     pub phase: GamePhase,
     pub mode: GameMode,
     pub board_threshold: u32,
+    pub win_score: u32,
     pub dice_count: usize,
     pub idle_timeout_secs: Option<u64>,
     pub players: Vec<PlayerView>,
@@ -192,6 +197,7 @@ mod tests {
             phase: GamePhase::Playing,
             mode: GameMode::Bones,
             board_threshold: 1_000,
+            win_score: DEFAULT_WIN_SCORE,
             dice_count: 5,
             idle_timeout_secs: Some(60),
             players: Vec::new(),
@@ -234,10 +240,11 @@ mod tests {
                 mode: GameMode::Farkle,
                 idle_timeout_secs: None,
                 board_threshold: None,
+                win_score: None,
             }
         ));
         let msg: ClientMessage = serde_json::from_str(
-            r#"{"type":"update_settings","mode":"bones","idle_timeout_secs":120,"board_threshold":2000}"#,
+            r#"{"type":"update_settings","mode":"bones","idle_timeout_secs":120,"board_threshold":2000,"win_score":50000}"#,
         )
         .unwrap();
         assert!(matches!(
@@ -246,6 +253,7 @@ mod tests {
                 mode: GameMode::Bones,
                 idle_timeout_secs: Some(120),
                 board_threshold: Some(2000),
+                win_score: Some(50_000),
             }
         ));
     }

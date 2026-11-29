@@ -211,6 +211,7 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
             mode,
             idle_timeout_secs,
             board_threshold,
+            win_score,
         } => {
             with_room_mut(world, channels, player_id, |room| {
                 if player_id != room.host_id {
@@ -218,7 +219,7 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
                 } else {
                     let threshold =
                         board_threshold.unwrap_or_else(|| mode.default_board_threshold());
-                    room.update_settings(mode, idle_timeout_secs, threshold)
+                    room.update_settings(mode, idle_timeout_secs, threshold, win_score)
                 }
             });
         }

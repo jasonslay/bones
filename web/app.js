@@ -451,6 +451,7 @@ function snapshotFromGame(g) {
     phase: g.phase || "",
     mode: g.mode || "",
     board_threshold: g.board_threshold,
+    win_score: g.win_score,
     idle_timeout_secs: g.idle_timeout_secs ?? null,
     players,
     dice: Array.isArray(g.dice) ? g.dice : [],
@@ -576,9 +577,10 @@ function renderGame() {
 function rulesForGame(g) {
   const mode = gameMode(g);
   const idle = idleForfeitRule(g.idle_timeout_secs);
+  const limit = formatScore(winScore(g));
   const sharedTail = [
-    "First to <strong>exactly 10,000</strong> wins",
-    "On the board? You can always steal leftover dice — even if it would go over 10,000 (that steal busts and burns the points)",
+    `First to <strong>exactly ${limit}</strong> wins`,
+    `On the board? You can always steal leftover dice — even if it would go over ${limit} (that steal busts and burns the points)`,
     idle,
   ];
   if (mode === "farkle") {
@@ -638,7 +640,8 @@ function renderRules(g) {
   const mode = gameMode(g);
   const idleKey = g.idle_timeout_secs == null ? "off" : String(g.idle_timeout_secs);
   const boardKey = g.board_threshold == null ? "default" : String(g.board_threshold);
-  const key = `${mode}:${idleKey}:${boardKey}`;
+  const winKey = g.win_score == null ? "default" : String(g.win_score);
+  const key = `${mode}:${idleKey}:${boardKey}:${winKey}`;
   if (list.dataset.rulesKey === key) return;
   list.dataset.rulesKey = key;
   list.innerHTML = rulesForGame(g).map((item) => `<li>${item}</li>`).join("");
@@ -680,6 +683,13 @@ function renderLobbySettings(g) {
       );
     }
   }
+  const win = $("win-score");
+  if (win) {
+    win.disabled = !isHost;
+    if (document.activeElement !== win) {
+      setWinScoreValue(win, winScore(g));
+    }
+  }
   lobbySettingsSyncing = false;
 }
 
@@ -698,26 +708,50 @@ function currentIdleTimeoutSecs() {
 }
 
 const BOARD_THRESHOLD_NUDGE = 50;
+const WIN_SCORE_NUDGE = 1000;
+const DEFAULT_WIN_SCORE = 100000;
 
 function defaultBoardThreshold(mode = currentLobbyMode()) {
   return mode === "farkle" ? 500 : 1000;
+}
+
+function winScore(g) {
+  const n = Number(g?.win_score);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_WIN_SCORE;
 }
 
 function parseBoardThreshold(raw, fallback = defaultBoardThreshold()) {
   if (raw == null || String(raw).trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 0) return fallback;
-  return Math.min(10000, Math.round(n));
+  return Math.round(n);
 }
 
 function currentBoardThreshold() {
   return parseBoardThreshold($("board-threshold")?.value);
 }
 
+function parseWinScore(raw, fallback = DEFAULT_WIN_SCORE) {
+  if (raw == null || String(raw).trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.round(n);
+}
+
+function currentWinScore() {
+  return parseWinScore($("win-score")?.value);
+}
+
 function setBoardThresholdValue(el, value) {
   if (!el) return;
   el.value = String(value);
   el.dataset.boardLast = el.value;
+}
+
+function setWinScoreValue(el, value) {
+  if (!el) return;
+  el.value = String(value);
+  el.dataset.winLast = el.value;
 }
 
 function snapBoardThresholdForMode(mode) {
@@ -730,7 +764,14 @@ function nudgeBoardThreshold(delta) {
   const el = $("board-threshold");
   if (!el || el.disabled) return;
   const next = parseBoardThreshold(el.value) + delta;
-  setBoardThresholdValue(el, Math.min(10000, Math.max(0, next)));
+  setBoardThresholdValue(el, Math.max(0, next));
+}
+
+function nudgeWinScore(delta) {
+  const el = $("win-score");
+  if (!el || el.disabled) return;
+  const next = parseWinScore(el.value) + delta;
+  setWinScoreValue(el, Math.max(1, next));
 }
 
 function isTypedBoardInput(e) {
@@ -746,11 +787,19 @@ function sendLobbySettings() {
   const mode = currentLobbyMode();
   const idle_timeout_secs = currentIdleTimeoutSecs();
   const board_threshold = currentBoardThreshold();
+  const win_score = currentWinScore();
   const sameIdle =
     (g.idle_timeout_secs == null && idle_timeout_secs == null) ||
     g.idle_timeout_secs === idle_timeout_secs;
-  if (g.mode === mode && sameIdle && g.board_threshold === board_threshold) return;
-  send({ type: "update_settings", mode, idle_timeout_secs, board_threshold });
+  if (
+    g.mode === mode &&
+    sameIdle &&
+    g.board_threshold === board_threshold &&
+    winScore(g) === win_score
+  ) {
+    return;
+  }
+  send({ type: "update_settings", mode, idle_timeout_secs, board_threshold, win_score });
 }
 
 function renderScoreboard(g) {
@@ -902,14 +951,14 @@ function currentPlayer(g) {
   return g.players?.find((p) => p.id === g.you_are) || null;
 }
 
-/** Selection is usable for roll/bank (scores, and won't go over 10,000 if on the board). */
+/** Selection is usable for roll/bank (scores, and won't go over the limit if on the board). */
 function selectionPlayable(g, held) {
   if (held.autoWin) return true;
   if (!(held.points > 0)) return false;
   const me = currentPlayer(g);
   if (!me?.on_board) return true;
   const pending = g.turn_points + held.points;
-  return me.score + pending <= 10000;
+  return me.score + pending <= winScore(g);
 }
 
 function updateTurnScore(g) {
@@ -928,7 +977,7 @@ function updateTurnScore(g) {
     }
     shown += held.points;
     if (held.points > 0 && !selectionPlayable(g, held)) {
-      tp.innerHTML = `Turn: <strong>${formatScore(shown)}</strong> · over 10,000 — unselect`;
+      tp.innerHTML = `Turn: <strong>${formatScore(shown)}</strong> · over ${formatScore(winScore(g))} — unselect`;
       return;
     }
   }
@@ -1101,12 +1150,13 @@ function actionSpecs(g) {
     if (g.steal_available) {
       const me = currentPlayer(g);
       const pending = Number(g.pending_bank?.points) || 0;
+      const limit = winScore(g);
       const wouldBust =
-        !!me?.on_board && pending > 0 && me.score + pending > 10000;
+        !!me?.on_board && pending > 0 && me.score + pending > limit;
       if (wouldBust) {
         note(
           "steal-bust-warn",
-          `Stealing ${formatScore(pending)} would go over 10,000 — you bust and those points are gone.`,
+          `Stealing ${formatScore(pending)} would go over ${formatScore(limit)} — you bust and those points are gone.`,
         );
       }
       btn("steal", wouldBust ? "Steal & bust" : "Steal!", "steal");
@@ -1349,7 +1399,7 @@ async function boot() {
         const next = Number(boardThreshold.value);
         if (Number.isFinite(prev) && Number.isFinite(next) && Math.abs(next - prev) === 1) {
           const nudged = prev + (next - prev) * BOARD_THRESHOLD_NUDGE;
-          setBoardThresholdValue(boardThreshold, Math.min(10000, Math.max(0, nudged)));
+          setBoardThresholdValue(boardThreshold, Math.max(0, nudged));
         }
       }
       boardThreshold.dataset.boardLast = boardThreshold.value;
@@ -1359,6 +1409,35 @@ async function boot() {
         setBoardThresholdValue(boardThreshold, defaultBoardThreshold());
       } else {
         boardThreshold.dataset.boardLast = boardThreshold.value;
+      }
+      sendLobbySettings();
+    });
+  }
+  const winScoreInput = $("win-score");
+  if (winScoreInput) {
+    winScoreInput.dataset.winLast = winScoreInput.value;
+    winScoreInput.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      e.preventDefault();
+      nudgeWinScore(e.key === "ArrowUp" ? WIN_SCORE_NUDGE : -WIN_SCORE_NUDGE);
+      sendLobbySettings();
+    });
+    winScoreInput.addEventListener("input", (e) => {
+      if (!isTypedBoardInput(e)) {
+        const prev = Number(winScoreInput.dataset.winLast);
+        const next = Number(winScoreInput.value);
+        if (Number.isFinite(prev) && Number.isFinite(next) && Math.abs(next - prev) === 1) {
+          const nudged = prev + (next - prev) * WIN_SCORE_NUDGE;
+          setWinScoreValue(winScoreInput, Math.max(1, nudged));
+        }
+      }
+      winScoreInput.dataset.winLast = winScoreInput.value;
+    });
+    winScoreInput.addEventListener("change", () => {
+      if (String(winScoreInput.value).trim() === "") {
+        setWinScoreValue(winScoreInput, DEFAULT_WIN_SCORE);
+      } else {
+        winScoreInput.dataset.winLast = winScoreInput.value;
       }
       sendLobbySettings();
     });

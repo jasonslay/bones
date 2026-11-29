@@ -14,7 +14,7 @@
       <header class="brand-hero">
         <p class="tagline">Dice. High risk.</p>
         <h1 class="brand">Bones</h1>
-        <p class="lede">Create a table, pick Bones or Farkle, send the invite link, roll until someone hits exactly 10,000.</p>
+        <p class="lede">Create a table, pick Bones or Farkle, send the invite link, roll until someone hits the limit exactly.</p>
       </header>
       <form id="home-form" class="home-form">
         <label>
@@ -82,7 +82,11 @@
         <div class="lobby-fields">
           <label class="lobby-field">
             On the board
-            <input id="board-threshold" type="number" min="0" max="10000" step="1" value="1000" inputmode="numeric" />
+            <input id="board-threshold" type="number" min="0" step="1" value="1000" inputmode="numeric" />
+          </label>
+          <label class="lobby-field">
+            Game limit
+            <input id="win-score" type="number" min="1" step="1" value="100000" inputmode="numeric" />
           </label>
           <label class="lobby-field">
             Idle forfeit

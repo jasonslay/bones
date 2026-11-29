@@ -71,6 +71,7 @@ pub struct ReportSnapshot {
     #[serde(default)]
     pub mode: String,
     pub board_threshold: Option<u32>,
+    pub win_score: Option<u32>,
     pub idle_timeout_secs: Option<u64>,
     #[serde(default)]
     pub players: Vec<ReportPlayer>,
@@ -211,6 +212,9 @@ fn format_snapshot(snap: &ReportSnapshot) -> String {
     }
     if let Some(n) = snap.board_threshold {
         settings.push(format!("board {n}"));
+    }
+    if let Some(n) = snap.win_score {
+        settings.push(format!("limit {n}"));
     }
     settings.push(idle_label(snap.idle_timeout_secs));
     if snap.reconnecting {
@@ -497,6 +501,7 @@ mod tests {
             phase: "playing".into(),
             mode: "bones".into(),
             board_threshold: Some(1000),
+            win_score: Some(100_000),
             idle_timeout_secs: Some(600),
             players: vec![
                 ReportPlayer {
@@ -535,7 +540,7 @@ mod tests {
     #[test]
     fn snapshot_includes_scores_dice_and_recent_status() {
         let text = format_snapshot(&sample_snapshot());
-        assert!(text.contains("Bones · board 1000 · idle 10m"));
+        assert!(text.contains("Bones · board 1000 · limit 100000 · idle 10m"));
         assert!(text.contains("Jason 2400 on (you host turn)"));
         assert!(text.contains("Sam 1100 off (away)"));
         assert!(text.contains("dice 1 5 2 3 6"));

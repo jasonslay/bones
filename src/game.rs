@@ -1,5 +1,5 @@
 use crate::protocol::{
-    GameMode, GamePhase, GameView, PendingBankView, PlayerView, WIN_SCORE, invite_path,
+    DEFAULT_WIN_SCORE, GameMode, GamePhase, GameView, PendingBankView, PlayerView, invite_path,
 };
 use crate::scoring::{can_keep_die, has_any_score, has_playable_keep, score_dice, score_held};
 use bevy::prelude::*;
@@ -24,6 +24,8 @@ pub struct Room {
     pub mode: GameMode,
     #[serde(default = "default_board_threshold")]
     pub board_threshold: u32,
+    #[serde(default = "default_win_score")]
+    pub win_score: u32,
     /// `None` disables idle forfeit. Missing field on older rooms stays off.
     #[serde(default)]
     pub idle_timeout_secs: Option<u64>,
@@ -45,6 +47,10 @@ pub struct Room {
 
 fn default_board_threshold() -> u32 {
     GameMode::Bones.default_board_threshold()
+}
+
+fn default_win_score() -> u32 {
+    DEFAULT_WIN_SCORE
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -137,6 +143,7 @@ impl Room {
             phase: GamePhase::Lobby,
             mode,
             board_threshold: mode.default_board_threshold(),
+            win_score: DEFAULT_WIN_SCORE,
             idle_timeout_secs: None,
             turn_index: 0,
             dice: Vec::new(),
@@ -319,6 +326,7 @@ impl Room {
             phase: self.phase,
             mode: self.mode,
             board_threshold: self.board_threshold,
+            win_score: self.win_score,
             dice_count: self.dice_count(),
             idle_timeout_secs: self.idle_timeout_secs,
             players: self
@@ -359,6 +367,7 @@ impl Room {
         mode: GameMode,
         idle_timeout_secs: Option<u64>,
         board_threshold: u32,
+        win_score: Option<u32>,
     ) -> Result<(), String> {
         if self.phase != GamePhase::Lobby {
             return Err("Settings can only be changed in the lobby".into());
@@ -373,14 +382,20 @@ impl Room {
         } else {
             board_threshold
         };
-        if board_threshold > WIN_SCORE {
+        let win_score = win_score.unwrap_or(self.win_score);
+        if win_score == 0 {
+            return Err("Game limit must be at least 1".into());
+        }
+        let min_win = board_threshold.saturating_mul(2);
+        if win_score < min_win {
             return Err(format!(
-                "On-the-board minimum cannot exceed {}",
-                format_points(WIN_SCORE)
+                "Game limit must be at least {} (2× on-the-board minimum)",
+                format_points(min_win)
             ));
         }
         self.mode = mode;
         self.board_threshold = board_threshold;
+        self.win_score = win_score;
         self.idle_timeout_secs = idle_timeout_secs;
         let idle = match idle_timeout_secs {
             Some(secs) => format!("idle forfeit after {}", format_duration_secs(secs)),
@@ -394,7 +409,11 @@ impl Room {
                 format_points(board_threshold)
             )
         };
-        self.status_message = format!("{} — {board} · {idle}. Waiting for players…", mode.label());
+        self.status_message = format!(
+            "{} — {board} · first to {} · {idle}. Waiting for players…",
+            mode.label(),
+            format_points(win_score)
+        );
         Ok(())
     }
 
@@ -459,7 +478,7 @@ impl Room {
             return false;
         }
         // Steal is always offered when the next player is on the board — even if
-        // taking it would go over WIN_SCORE (that steal busts and burns the bank).
+        // taking it would go over the win score (that steal busts and burns the bank).
         self.players
             .get(self.next_player_index())
             .is_some_and(|p| !p.forfeited && p.on_board)
@@ -542,7 +561,7 @@ impl Room {
                 room.status_message = if overshoot {
                     format!(
                         "{name} busted the steal — nothing scores without going over {}.",
-                        format_points(WIN_SCORE)
+                        format_points(room.win_score)
                     )
                 } else {
                     format!("{name} busted the steal.")
@@ -551,7 +570,7 @@ impl Room {
                 room.status_message = if overshoot {
                     format!(
                         "{name} busted — nothing scores without going over {}.",
-                        format_points(WIN_SCORE)
+                        format_points(room.win_score)
                     )
                 } else {
                     format!("{name} busted.")
@@ -608,7 +627,7 @@ impl Room {
             cur.score,
             self.turn_points,
             cur.on_board,
-            WIN_SCORE,
+            self.win_score,
         )
     }
 
@@ -622,10 +641,10 @@ impl Room {
         }
         let pending = self.turn_points.saturating_add(points);
         let new_score = cur.score.saturating_add(pending);
-        if new_score > WIN_SCORE {
+        if new_score > self.win_score {
             return Err(format!(
                 "Must hit exactly {}. That keep would make {}.",
-                format_points(WIN_SCORE),
+                format_points(self.win_score),
                 format_points(new_score)
             ));
         }
@@ -702,10 +721,10 @@ impl Room {
             return Ok(());
         }
         let new_score = cur.score.saturating_add(points);
-        if new_score > WIN_SCORE {
+        if new_score > self.win_score {
             return Err(format!(
                 "Must hit exactly {}. Banking would make {}.",
-                format_points(WIN_SCORE),
+                format_points(self.win_score),
                 format_points(new_score)
             ));
         }
@@ -752,16 +771,17 @@ impl Room {
         }
 
         let new_score = score + points;
-        if new_score == WIN_SCORE {
+        let win_score = self.win_score;
+        if new_score == win_score {
             let player = self.current_player_mut().unwrap();
-            player.score = WIN_SCORE;
+            player.score = win_score;
             self.winner_id = Some(player_id);
             self.phase = GamePhase::Finished;
             self.clear_action_deadline();
             self.status_message = format!(
                 "{} hits exactly {} and wins!",
                 name,
-                format_points(WIN_SCORE)
+                format_points(win_score)
             );
             return Ok(());
         }
@@ -829,7 +849,7 @@ impl Room {
         }
 
         let name = next_player.name.clone();
-        let would_overshoot = next_player.score.saturating_add(pending.points) > WIN_SCORE;
+        let would_overshoot = next_player.score.saturating_add(pending.points) > self.win_score;
 
         self.turn_index = next;
         self.turn_points = pending.points;
@@ -838,7 +858,7 @@ impl Room {
         self.steal_leftover = 0;
         self.selected.clear();
 
-        // Sacrificial steal: taking the bank would go over 10,000. Bust immediately,
+        // Sacrificial steal: taking the bank would go over the win score. Bust immediately,
         // score nothing, and consume the banked points so nobody else can claim them.
         if would_overshoot {
             self.dice.clear();
@@ -847,7 +867,7 @@ impl Room {
             self.status_message = format!(
                 "{name} stole and busted — {} would go over {}. Those points are gone.",
                 format_points(pending.points),
-                format_points(WIN_SCORE)
+                format_points(self.win_score)
             );
             // keep_dice=true preserves this bust message and sets bust_showing.
             self.begin_next_turn(true);
@@ -1043,6 +1063,7 @@ mod tests {
 
     fn room_with_two() -> Room {
         let mut room = Room::new("TEST1".into(), player("A"));
+        room.win_score = 10_000;
         room.players.push(player("B"));
         room.start().unwrap();
         room
@@ -1070,7 +1091,7 @@ mod tests {
     fn host_can_switch_to_farkle() {
         let mut room = Room::new("FARK".into(), player("A"));
         room.players.push(player("B"));
-        room.update_settings(GameMode::Farkle, Some(60), 500)
+        room.update_settings(GameMode::Farkle, Some(60), 500, None)
             .unwrap();
         assert_eq!(room.mode, GameMode::Farkle);
         assert_eq!(room.board_threshold, 500);
@@ -1095,7 +1116,7 @@ mod tests {
     fn settings_locked_after_start() {
         let mut room = room_with_two();
         assert!(
-            room.update_settings(GameMode::Farkle, Some(60), 500)
+            room.update_settings(GameMode::Farkle, Some(60), 500, None)
                 .is_err()
         );
     }
@@ -1114,7 +1135,7 @@ mod tests {
     fn custom_board_threshold_enforced() {
         let mut room = Room::new("CUST".into(), player("A"));
         room.players.push(player("B"));
-        room.update_settings(GameMode::Bones, None, 2_000).unwrap();
+        room.update_settings(GameMode::Bones, None, 2_000, None).unwrap();
         assert_eq!(room.board_threshold, 2_000);
         room.start().unwrap();
         let id = room.players[0].id;
@@ -1133,23 +1154,27 @@ mod tests {
     #[test]
     fn invalid_board_threshold_rejected() {
         let mut room = Room::new("BAD".into(), player("A"));
-        assert!(room.update_settings(GameMode::Bones, None, 10_001).is_err());
+        // 2 × 60_000 exceeds the default 100,000 limit.
+        assert!(room.update_settings(GameMode::Bones, None, 60_000, None).is_err());
         assert_eq!(room.board_threshold, 1_000);
-        room.update_settings(GameMode::Bones, None, 750).unwrap();
+        assert!(room.update_settings(GameMode::Bones, None, 1_000, Some(1_500)).is_err());
+        room.update_settings(GameMode::Bones, None, 750, None).unwrap();
         assert_eq!(room.board_threshold, 750);
+        room.update_settings(GameMode::Bones, None, 2_000, Some(10_000)).unwrap();
+        assert_eq!(room.win_score, 10_000);
     }
 
     #[test]
     fn switching_mode_resets_board_threshold_to_game_default() {
         let mut room = Room::new("SNAP".into(), player("A"));
-        room.update_settings(GameMode::Bones, None, 2_000).unwrap();
+        room.update_settings(GameMode::Bones, None, 2_000, None).unwrap();
         assert_eq!(room.board_threshold, 2_000);
-        room.update_settings(GameMode::Farkle, None, 2_000).unwrap();
+        room.update_settings(GameMode::Farkle, None, 2_000, None).unwrap();
         assert_eq!(room.mode, GameMode::Farkle);
         assert_eq!(room.board_threshold, 500);
-        room.update_settings(GameMode::Farkle, None, 750).unwrap();
+        room.update_settings(GameMode::Farkle, None, 750, None).unwrap();
         assert_eq!(room.board_threshold, 750);
-        room.update_settings(GameMode::Bones, None, 750).unwrap();
+        room.update_settings(GameMode::Bones, None, 750, None).unwrap();
         assert_eq!(room.mode, GameMode::Bones);
         assert_eq!(room.board_threshold, 1_000);
     }
@@ -1158,7 +1183,7 @@ mod tests {
     fn idle_forfeit_can_be_disabled() {
         let mut room = Room::new("OFF".into(), player("A"));
         room.players.push(player("B"));
-        room.update_settings(GameMode::Bones, None, 1_000).unwrap();
+        room.update_settings(GameMode::Bones, None, 1_000, None).unwrap();
         assert!(room.idle_timeout_secs.is_none());
         room.start().unwrap();
         assert!(room.action_deadline_ms.is_none());
@@ -1170,12 +1195,12 @@ mod tests {
     fn idle_forfeit_allows_longer_lobby_options() {
         let mut room = Room::new("LONG".into(), player("A"));
         for secs in [600, 900, 1_200, 1_800] {
-            room.update_settings(GameMode::Bones, Some(secs), 1_000)
+            room.update_settings(GameMode::Bones, Some(secs), 1_000, None)
                 .unwrap();
             assert_eq!(room.idle_timeout_secs, Some(secs));
         }
         assert!(
-            room.update_settings(GameMode::Bones, Some(7 * 60), 1_000)
+            room.update_settings(GameMode::Bones, Some(7 * 60), 1_000, None)
                 .is_err()
         );
         assert_eq!(format_duration_secs(1_800), "30 minutes");
@@ -1185,7 +1210,7 @@ mod tests {
     fn farkle_three_pairs_does_not_bust() {
         let mut room = Room::new("PAIR".into(), player("A"));
         room.players.push(player("B"));
-        room.update_settings(GameMode::Farkle, Some(60), 500)
+        room.update_settings(GameMode::Farkle, Some(60), 500, None)
             .unwrap();
         room.start().unwrap();
         let id = room.players[0].id;
