@@ -607,7 +607,6 @@ function rulesForGame(g) {
     "3× 1s = 1,000",
     "3 of a kind = face × 100",
     "4 of a kind = 2× three of a kind",
-    "4× 1s = 2,000",
     "5 of a kind wins instantly",
     ...sharedTail,
   ];
@@ -849,6 +848,10 @@ function farkleSpecial(counts, len) {
   return null;
 }
 
+function threeOfAKindValue(face) {
+  return face === 1 ? 1000 : face * 100;
+}
+
 function scoreHeld(faces, mode = gameMode()) {
   const counts = faceCounts(faces);
   if (mode === "farkle") {
@@ -873,10 +876,10 @@ function scoreHeld(faces, mode = gameMode()) {
         c -= taken;
       }
     } else if (c >= 4) {
-      points += face === 1 ? 2000 : face * 200;
+      points += threeOfAKindValue(face) * 2;
       c -= 4;
     } else if (c >= 3) {
-      points += face === 1 ? 1000 : face * 100;
+      points += threeOfAKindValue(face);
       c -= 3;
     }
     if (face === 1) points += c * 100;
