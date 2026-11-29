@@ -6,7 +6,7 @@
 //! Bones:
 //! - three 1s → 1000
 //! - three of a kind → face × 100
-//! - four of a kind → face × 200 (four 1s stay 1000)
+//! - four of a kind → 2× three-of-a-kind (four 1s → 2000; other faces → face × 200)
 //! - five of a kind → automatic win
 //!
 //! Farkle:
@@ -110,8 +110,8 @@ fn score_n_of_a_kind(mode: GameMode, counts: &[u8; 7]) -> Option<ScoreOutcome> {
                 c -= taken;
             }
         } else if c >= 4 {
-            // Bones: 4× = face × 200; four 1s keep the 1000 three-1s floor.
-            points += if face == 1 { 1000 } else { (face as u32) * 200 };
+            // Bones: 4× = 2× three-of-a-kind (four 1s = 2000; else face × 200).
+            points += three_of_a_kind_value(face as u8) * 2;
             c -= 4;
         } else if c >= 3 {
             points += three_of_a_kind_value(face as u8);
@@ -224,7 +224,7 @@ pub fn score_held(mode: GameMode, dice: &[u8], selected: &[usize]) -> Option<Hel
                 c -= taken;
             }
         } else if c >= 4 {
-            points += if face == 1 { 1000 } else { (face as u32) * 200 };
+            points += three_of_a_kind_value(face as u8) * 2;
             take += 4;
             c -= 4;
         } else if c >= 3 {
@@ -371,13 +371,28 @@ mod tests {
         );
         assert_eq!(
             score_dice(GameMode::Bones, &[1, 1, 1, 1]).unwrap().points,
-            1000
+            2000
         );
         assert_eq!(
             score_dice(GameMode::Bones, &[1, 1, 1, 1, 5])
                 .unwrap()
                 .points,
-            1050
+            2050
+        );
+    }
+
+    #[test]
+    fn four_ones_is_double_three_of_a_kind() {
+        // Bones: 4× = 2× the 3-of-a-kind score for that face.
+        assert_eq!(
+            score_dice(GameMode::Bones, &[1, 1, 1, 1]).unwrap().points,
+            three_of_a_kind_value(1) * 2
+        );
+        assert_eq!(
+            score_held(GameMode::Bones, &[1, 1, 1, 1, 2], &[0, 1, 2, 3])
+                .unwrap()
+                .points,
+            2000
         );
     }
 
