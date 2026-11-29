@@ -501,7 +501,7 @@ mod tests {
             phase: "playing".into(),
             mode: "bones".into(),
             board_threshold: Some(1000),
-            win_score: Some(100_000),
+            win_score: Some(10_000),
             idle_timeout_secs: Some(600),
             players: vec![
                 ReportPlayer {
@@ -540,7 +540,7 @@ mod tests {
     #[test]
     fn snapshot_includes_scores_dice_and_recent_status() {
         let text = format_snapshot(&sample_snapshot());
-        assert!(text.contains("Bones · board 1000 · limit 100000 · idle 10m"));
+        assert!(text.contains("Bones · board 1000 · limit 10000 · idle 10m"));
         assert!(text.contains("Jason 2400 on (you host turn)"));
         assert!(text.contains("Sam 1100 off (away)"));
         assert!(text.contains("dice 1 5 2 3 6"));

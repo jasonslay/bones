@@ -1154,8 +1154,8 @@ mod tests {
     #[test]
     fn invalid_board_threshold_rejected() {
         let mut room = Room::new("BAD".into(), player("A"));
-        // 2 × 60_000 exceeds the default 100,000 limit.
-        assert!(room.update_settings(GameMode::Bones, None, 60_000, None).is_err());
+        // 2 × 6_000 exceeds the default 10,000 limit.
+        assert!(room.update_settings(GameMode::Bones, None, 6_000, None).is_err());
         assert_eq!(room.board_threshold, 1_000);
         assert!(room.update_settings(GameMode::Bones, None, 1_000, Some(1_500)).is_err());
         room.update_settings(GameMode::Bones, None, 750, None).unwrap();

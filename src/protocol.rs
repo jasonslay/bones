@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Default first-to score. Hosts can raise/lower it in the lobby.
-pub const DEFAULT_WIN_SCORE: u32 = 100_000;
+pub const DEFAULT_WIN_SCORE: u32 = 10_000;
 pub const BONES_BOARD_THRESHOLD: u32 = 1_000;
 pub const FARKLE_BOARD_THRESHOLD: u32 = 500;
 pub const BONES_DICE_COUNT: usize = 5;

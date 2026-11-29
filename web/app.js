@@ -709,7 +709,7 @@ function currentIdleTimeoutSecs() {
 
 const BOARD_THRESHOLD_NUDGE = 50;
 const WIN_SCORE_NUDGE = 1000;
-const DEFAULT_WIN_SCORE = 100000;
+const DEFAULT_WIN_SCORE = 10000;
 
 function defaultBoardThreshold(mode = currentLobbyMode()) {
   return mode === "farkle" ? 500 : 1000;
