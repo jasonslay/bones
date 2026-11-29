@@ -588,12 +588,9 @@ function rulesForGame(g) {
       "5s score 50",
       "3× 1s = 1,000",
       "3 of a kind = face × 100",
-      "4 of a kind = face × 200",
-      "5 of a kind = face × 300",
-      "6 of a kind = face × 400",
-      "4× 1s = 2,000",
-      "5× 1s = 3,000",
-      "6× 1s = 4,000",
+      "4 of a kind = 2× three of a kind",
+      "5 of a kind = 3× three of a kind",
+      "6 of a kind wins instantly",
       "Three pairs = 1,500",
       "Straight 1–6 = 1,500",
       "Two triplets = 2,500",
@@ -852,35 +849,40 @@ function threeOfAKindValue(face) {
   return face === 1 ? 1000 : face * 100;
 }
 
+function kindPoints(face, count) {
+  const n = Math.min(count, 6);
+  if (n < 3) return 0;
+  return threeOfAKindValue(face) * (n - 2);
+}
+
+function diceCountForMode(mode = gameMode()) {
+  return mode === "farkle" ? 6 : 5;
+}
+
+function ofAKindWinLabel(mode = gameMode()) {
+  return mode === "farkle" ? "six of a kind" : "five of a kind";
+}
+
 function scoreHeld(faces, mode = gameMode()) {
   const counts = faceCounts(faces);
   if (mode === "farkle") {
     const special = farkleSpecial(counts, faces.length);
     if (special) return special;
   }
-  if (mode === "bones") {
-    for (let face = 1; face <= 6; face++) {
-      if (counts[face] === 5) {
-        return { points: 0, autoWin: true };
-      }
+  const autoWinAt = diceCountForMode(mode);
+  for (let face = 1; face <= 6; face++) {
+    if (counts[face] === autoWinAt) {
+      return { points: 0, autoWin: true };
     }
   }
   let points = 0;
   for (let face = 1; face <= 6; face++) {
     let c = counts[face];
     if (!c) continue;
-    if (mode === "farkle") {
-      if (c >= 3) {
-        const taken = Math.min(c, 6);
-        points += face === 1 ? 1000 * (taken - 2) : face * 100 * (taken - 2);
-        c -= taken;
-      }
-    } else if (c >= 4) {
-      points += threeOfAKindValue(face) * 2;
-      c -= 4;
-    } else if (c >= 3) {
-      points += threeOfAKindValue(face);
-      c -= 3;
+    if (c >= 3) {
+      const taken = Math.min(c, 6);
+      points += kindPoints(face, taken);
+      c -= taken;
     }
     if (face === 1) points += c * 100;
     else if (face === 5) points += c * 50;
@@ -921,7 +923,7 @@ function updateTurnScore(g) {
   if (g.awaiting_keep && !g.bust) {
     const held = scoreHeld(heldFaces(g), gameMode(g));
     if (held.autoWin) {
-      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · five of a kind wins`;
+      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · ${ofAKindWinLabel(gameMode(g))} wins`;
       return;
     }
     shown += held.points;

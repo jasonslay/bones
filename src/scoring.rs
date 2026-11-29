@@ -1,18 +1,12 @@
 //! Dice scoring for Bones (5 dice) and Farkle (6 dice).
 //!
-//! Shared singles:
+//! Shared:
 //! - 1 → 100, 5 → 50
+//! - three 1s → 1000; other three of a kind → face × 100
+//! - four of a kind → 2× three-of-a-kind; five → 3× (Farkle)
+//! - a full set (Bones 5 / Farkle 6 of a kind) → automatic win
 //!
-//! Bones:
-//! - three 1s → 1000
-//! - three of a kind → face × 100
-//! - four of a kind → 2× three-of-a-kind (four 1s → 2000; other faces → face × 200)
-//! - five of a kind → automatic win
-//!
-//! Farkle:
-//! - 3× 1s = 1000; other 3× = face × 100
-//! - 4× / 5× / 6× = face × 200 / 300 / 400 (1s: 2000 / 3000 / 4000)
-//! - three pairs / straight 1–6 = 1500; two triplets = 2500
+//! Farkle extras: three pairs / straight 1–6 = 1500; two triplets = 2500
 
 use crate::protocol::GameMode;
 
@@ -70,29 +64,23 @@ fn three_of_a_kind_value(face: u8) -> u32 {
     if face == 1 { 1000 } else { (face as u32) * 100 }
 }
 
-/// Points for n-of-a-kind (n ≥ 3). Farkle: face×100×(n-2), with 1s from a 1000 base.
-/// Bones: only used for 3× (4× / 5× handled separately).
+/// Points for n-of-a-kind (n ≥ 3): (n-2)× three-of-a-kind value.
 fn kind_points(face: u8, count: u8) -> u32 {
     let n = count.min(6);
     if n < 3 {
         return 0;
     }
-    if face == 1 {
-        1000 * u32::from(n - 2)
-    } else {
-        (face as u32) * 100 * u32::from(n - 2)
-    }
+    three_of_a_kind_value(face) * u32::from(n - 2)
 }
 
 fn score_n_of_a_kind(mode: GameMode, counts: &[u8; 7]) -> Option<ScoreOutcome> {
-    if mode == GameMode::Bones {
-        for face in 1..=6 {
-            if counts[face] == 5 {
-                return Some(ScoreOutcome {
-                    points: 0,
-                    auto_win: true,
-                });
-            }
+    let auto_win_at = mode.dice_count() as u8;
+    for face in 1..=6 {
+        if counts[face] == auto_win_at {
+            return Some(ScoreOutcome {
+                points: 0,
+                auto_win: true,
+            });
         }
     }
 
@@ -103,19 +91,10 @@ fn score_n_of_a_kind(mode: GameMode, counts: &[u8; 7]) -> Option<ScoreOutcome> {
             continue;
         }
 
-        if mode == GameMode::Farkle {
-            if c >= 3 {
-                let taken = c.min(6);
-                points += kind_points(face as u8, taken);
-                c -= taken;
-            }
-        } else if c >= 4 {
-            // Bones: 4× = 2× three-of-a-kind (four 1s = 2000; else face × 200).
-            points += three_of_a_kind_value(face as u8) * 2;
-            c -= 4;
-        } else if c >= 3 {
-            points += three_of_a_kind_value(face as u8);
-            c -= 3;
+        if c >= 3 {
+            let taken = c.min(6);
+            points += kind_points(face as u8, taken);
+            c -= taken;
         }
 
         match face {
@@ -195,15 +174,14 @@ pub fn score_held(mode: GameMode, dice: &[u8], selected: &[usize]) -> Option<Hel
         }
     }
 
-    if mode == GameMode::Bones {
-        for face in 1..=6 {
-            if by_face[face].len() == 5 {
-                return Some(HeldScore {
-                    points: 0,
-                    auto_win: true,
-                    used: by_face[face].clone(),
-                });
-            }
+    let auto_win_at = mode.dice_count();
+    for face in 1..=6 {
+        if by_face[face].len() == auto_win_at {
+            return Some(HeldScore {
+                points: 0,
+                auto_win: true,
+                used: by_face[face].clone(),
+            });
         }
     }
 
@@ -216,21 +194,11 @@ pub fn score_held(mode: GameMode, dice: &[u8], selected: &[usize]) -> Option<Hel
             continue;
         }
         let mut take = 0usize;
-        if mode == GameMode::Farkle {
-            if c >= 3 {
-                let taken = c.min(6);
-                points += kind_points(face as u8, taken as u8);
-                take += taken;
-                c -= taken;
-            }
-        } else if c >= 4 {
-            points += three_of_a_kind_value(face as u8) * 2;
-            take += 4;
-            c -= 4;
-        } else if c >= 3 {
-            points += three_of_a_kind_value(face as u8);
-            take += 3;
-            c -= 3;
+        if c >= 3 {
+            let taken = c.min(6);
+            points += kind_points(face as u8, taken as u8);
+            take += taken;
+            c -= taken;
         }
         match face {
             1 => {
@@ -430,11 +398,20 @@ mod tests {
     }
 
     #[test]
-    fn six_of_a_kind_farkle() {
-        // 6× 2s = face × 400 = 800
+    fn six_of_a_kind_wins_farkle() {
         let s = score_dice(GameMode::Farkle, &[2, 2, 2, 2, 2, 2]).unwrap();
-        assert_eq!(s.points, 800);
-        assert!(!s.auto_win);
+        assert!(s.auto_win);
+        let ones = score_dice(GameMode::Farkle, &[1, 1, 1, 1, 1, 1]).unwrap();
+        assert!(ones.auto_win);
+        assert!(
+            score_held(
+                GameMode::Farkle,
+                &[6, 6, 6, 6, 6, 6],
+                &[0, 1, 2, 3, 4, 5]
+            )
+            .unwrap()
+            .auto_win
+        );
     }
 
     #[test]
@@ -445,19 +422,13 @@ mod tests {
         );
         assert_eq!(
             score_dice(GameMode::Farkle, &[1, 1, 1, 1]).unwrap().points,
-            2000
+            three_of_a_kind_value(1) * 2
         );
         assert_eq!(
             score_dice(GameMode::Farkle, &[1, 1, 1, 1, 1])
                 .unwrap()
                 .points,
-            3000
-        );
-        assert_eq!(
-            score_dice(GameMode::Farkle, &[1, 1, 1, 1, 1, 1])
-                .unwrap()
-                .points,
-            4000
+            three_of_a_kind_value(1) * 3
         );
     }
 

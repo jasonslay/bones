@@ -85,6 +85,13 @@ pub fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+fn of_a_kind_win_label(mode: GameMode) -> &'static str {
+    match mode {
+        GameMode::Bones => "five of a kind",
+        GameMode::Farkle => "six of a kind",
+    }
+}
+
 fn format_points(n: u32) -> String {
     let digits: Vec<char> = n.to_string().chars().collect();
     let mut out = String::new();
@@ -569,10 +576,11 @@ impl Room {
                 self.winner_id = Some(player_id);
                 self.phase = GamePhase::Finished;
                 self.clear_action_deadline();
+                let kind = of_a_kind_win_label(self.mode);
                 self.status_message = if steal_from.is_some() {
-                    format!("{name} stole and rolled five of a kind — automatic win!")
+                    format!("{name} stole and rolled {kind} — automatic win!")
                 } else {
-                    format!("{name} rolled five of a kind and wins automatically!")
+                    format!("{name} rolled {kind} and wins automatically!")
                 };
                 return Ok(());
             }
@@ -649,7 +657,8 @@ impl Room {
                 .current_player()
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
-            self.status_message = format!("{name} rolled five of a kind and wins automatically!");
+            let kind = of_a_kind_win_label(self.mode);
+            self.status_message = format!("{name} rolled {kind} and wins automatically!");
             return Ok(());
         }
 
