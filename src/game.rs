@@ -1097,10 +1097,10 @@ mod tests {
         room.awaiting_keep = true;
         let err = room.bank(id, vec![0, 1, 2]).unwrap_err();
         assert!(err.contains("2,000") || err.contains("2000"));
-        room.dice = vec![1, 1, 1, 1, 1];
+        room.turn_points = 1_000;
+        room.dice = vec![1, 1, 1, 2, 3];
         room.awaiting_keep = true;
-        room.turn_points = 0;
-        room.bank(id, vec![0, 1, 2, 3, 4]).unwrap();
+        room.bank(id, vec![0, 1, 2]).unwrap();
         assert_eq!(room.players[0].score, 2_000);
         assert!(room.players[0].on_board);
     }

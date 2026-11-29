@@ -4,10 +4,10 @@
 //! - 1 → 100, 5 → 50
 //!
 //! Bones:
-//! - three 1s → 1000; five 1s → 2000
+//! - three 1s → 1000
 //! - three of a kind → face × 100
 //! - four of a kind → face × 200 (four 1s stay 1000)
-//! - five of a kind (faces 2–6) → automatic win
+//! - five of a kind → automatic win
 //!
 //! Farkle:
 //! - 3× 1s = 1000; other 3× = face × 100
@@ -88,12 +88,6 @@ fn score_n_of_a_kind(mode: GameMode, counts: &[u8; 7]) -> Option<ScoreOutcome> {
     if mode == GameMode::Bones {
         for face in 1..=6 {
             if counts[face] == 5 {
-                if face == 1 {
-                    return Some(ScoreOutcome {
-                        points: 2000,
-                        auto_win: false,
-                    });
-                }
                 return Some(ScoreOutcome {
                     points: 0,
                     auto_win: true,
@@ -204,13 +198,6 @@ pub fn score_held(mode: GameMode, dice: &[u8], selected: &[usize]) -> Option<Hel
     if mode == GameMode::Bones {
         for face in 1..=6 {
             if by_face[face].len() == 5 {
-                if face == 1 {
-                    return Some(HeldScore {
-                        points: 2000,
-                        auto_win: false,
-                        used: by_face[1].clone(),
-                    });
-                }
                 return Some(HeldScore {
                     points: 0,
                     auto_win: true,
@@ -397,8 +384,7 @@ mod tests {
     #[test]
     fn five_ones() {
         let s = score_dice(GameMode::Bones, &[1, 1, 1, 1, 1]).unwrap();
-        assert_eq!(s.points, 2000);
-        assert!(!s.auto_win);
+        assert!(s.auto_win);
     }
 
     #[test]

@@ -605,10 +605,9 @@ function rulesForGame(g) {
     "1s score 100",
     "5s score 50",
     "3× 1s = 1,000",
-    "5× 1s = 2,000",
     "3 of a kind = face × 100",
     "4 of a kind = face × 200",
-    "5 of a kind (2–6) wins instantly",
+    "5 of a kind wins instantly",
     ...sharedTail,
   ];
 }
@@ -858,7 +857,7 @@ function scoreHeld(faces, mode = gameMode()) {
   if (mode === "bones") {
     for (let face = 1; face <= 6; face++) {
       if (counts[face] === 5) {
-        return { points: face === 1 ? 2000 : 0, autoWin: face !== 1 };
+        return { points: 0, autoWin: true };
       }
     }
   }
