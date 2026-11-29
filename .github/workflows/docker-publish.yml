@@ -115,3 +115,38 @@ jobs:
       - name: Inspect multi-arch image
         run: |
           docker buildx imagetools inspect "${{ steps.manifest.outputs.image }}"
+
+  deploy:
+    runs-on: ubuntu-24.04
+    needs: merge
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout cluster manifests
+        uses: actions/checkout@v4
+        with:
+          repository: jasonslay/jts-pi-cluster
+          ssh-key: ${{ secrets.CLUSTER_REPO_SSH_KEY }}
+          path: cluster
+
+      - name: Bump bones image tag
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_SHA::7}"
+          sed -i "s|image: ghcr.io/jasonslay/bones:[^[:space:]]*|image: ghcr.io/jasonslay/bones:${tag}|" \
+            cluster/bones/bones.yaml
+          grep -n "image: ghcr.io/jasonslay/bones:" cluster/bones/bones.yaml
+
+      - name: Commit and push
+        working-directory: cluster
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_SHA::7}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bones/bones.yaml
+          if git diff --staged --quiet; then
+            echo "bones image tag already ${tag}"
+            exit 0
+          fi
+          git commit -m "Deploy bones ${tag}"
+          git push

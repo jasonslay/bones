@@ -12,7 +12,7 @@ Binds to `0.0.0.0:8080` by default (`BONES_ADDR` to override). Open that host fr
 
 Invite links always include the room code, e.g. `http://10.1.20.28:8080/g/ABC12`.
 
-Production: [https://bones.jtslay.com](https://bones.jtslay.com) (`ghcr.io/jasonslay/bones`).
+Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish to `ghcr.io/jasonslay/bones`; CI pins the short SHA tag in [jts-pi-cluster](https://github.com/jasonslay/jts-pi-cluster) so Argo CD rolls out on each main build.
 
 ## Stack
 
