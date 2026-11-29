@@ -578,7 +578,7 @@ function rulesForGame(g) {
   const idle = idleForfeitRule(g.idle_timeout_secs);
   const sharedTail = [
     "First to <strong>exactly 10,000</strong> wins",
-    "On the board? You can steal leftover dice — unless that would put you over 10,000",
+    "On the board? You can always steal leftover dice — even if it would go over 10,000 (that steal busts and burns the points)",
     idle,
   ];
   if (mode === "farkle") {
@@ -606,7 +606,8 @@ function rulesForGame(g) {
     "5s score 50",
     "3× 1s = 1,000",
     "3 of a kind = face × 100",
-    "4 of a kind = face × 200",
+    "4 of a kind = 2× three of a kind",
+    "4× 1s = 2,000",
     "5 of a kind wins instantly",
     ...sharedTail,
   ];
@@ -872,7 +873,7 @@ function scoreHeld(faces, mode = gameMode()) {
         c -= taken;
       }
     } else if (c >= 4) {
-      points += face === 1 ? 1000 : face * 200;
+      points += face === 1 ? 2000 : face * 200;
       c -= 4;
     } else if (c >= 3) {
       points += face === 1 ? 1000 : face * 100;
@@ -1093,7 +1094,17 @@ function actionSpecs(g) {
 
   if (g.phase === "steal_window") {
     if (g.steal_available) {
-      btn("steal", "Steal!", "steal");
+      const me = currentPlayer(g);
+      const pending = Number(g.pending_bank?.points) || 0;
+      const wouldBust =
+        !!me?.on_board && pending > 0 && me.score + pending > 10000;
+      if (wouldBust) {
+        note(
+          "steal-bust-warn",
+          `Stealing ${formatScore(pending)} would go over 10,000 — you bust and those points are gone.`,
+        );
+      }
+      btn("steal", wouldBust ? "Steal & bust" : "Steal!", "steal");
       btn("decline", "Let them keep it", "decline_steal", { className: "ghost" });
     } else {
       note("wait-steal", "Waiting on the next player…");

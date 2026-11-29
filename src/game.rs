@@ -451,9 +451,11 @@ impl Room {
         if leftover == 0 || points == 0 {
             return false;
         }
-        self.players.get(self.next_player_index()).is_some_and(|p| {
-            !p.forfeited && p.on_board && p.score.saturating_add(points) <= WIN_SCORE
-        })
+        // Steal is always offered when the next player is on the board — even if
+        // taking it would go over WIN_SCORE (that steal busts and burns the bank).
+        self.players
+            .get(self.next_player_index())
+            .is_some_and(|p| !p.forfeited && p.on_board)
     }
 
     fn dice_to_roll(&self) -> usize {
@@ -816,12 +818,9 @@ impl Room {
         if pending.leftover == 0 {
             return Err("No leftover dice".into());
         }
-        if next_player.score.saturating_add(pending.points) > WIN_SCORE {
-            return Err(format!(
-                "Stealing would go over {}",
-                format_points(WIN_SCORE)
-            ));
-        }
+
+        let name = next_player.name.clone();
+        let would_overshoot = next_player.score.saturating_add(pending.points) > WIN_SCORE;
 
         self.turn_index = next;
         self.turn_points = pending.points;
@@ -829,6 +828,23 @@ impl Room {
         self.phase = GamePhase::Playing;
         self.steal_leftover = 0;
         self.selected.clear();
+
+        // Sacrificial steal: taking the bank would go over 10,000. Bust immediately,
+        // score nothing, and consume the banked points so nobody else can claim them.
+        if would_overshoot {
+            self.dice.clear();
+            self.awaiting_keep = false;
+            self.turn_points = 0;
+            self.status_message = format!(
+                "{name} stole and busted — {} would go over {}. Those points are gone.",
+                format_points(pending.points),
+                format_points(WIN_SCORE)
+            );
+            // keep_dice=true preserves this bust message and sets bust_showing.
+            self.begin_next_turn(true);
+            return Ok(());
+        }
+
         self.dice = roll_n(pending.leftover);
         self.awaiting_keep = true;
         self.bust_showing = false;
@@ -1479,7 +1495,7 @@ mod tests {
     }
 
     #[test]
-    fn bank_skips_steal_when_next_would_go_over() {
+    fn bank_offers_steal_when_next_would_go_over() {
         let mut room = room_with_two();
         let a = room.players[0].id;
         let b = room.players[1].id;
@@ -1490,11 +1506,10 @@ mod tests {
         room.dice = vec![1, 1, 1, 2, 3];
         room.awaiting_keep = true;
         room.bank(a, vec![0, 1, 2]).unwrap();
-        assert_eq!(room.phase, GamePhase::Playing);
-        assert!(room.pending_bank.is_none());
-        assert_eq!(room.players[0].score, 2000);
-        assert_eq!(room.current_player().unwrap().id, b);
-        assert!(!room.view_for(b).steal_available);
+        assert_eq!(room.phase, GamePhase::StealWindow);
+        assert!(room.pending_bank.is_some());
+        assert_eq!(room.players[0].score, 1000);
+        assert!(room.view_for(b).steal_available);
     }
 
     #[test]
@@ -1534,7 +1549,7 @@ mod tests {
     }
 
     #[test]
-    fn steal_rejects_when_it_would_go_over() {
+    fn steal_overshoot_busts_and_consumes_bank() {
         let mut room = room_with_two();
         let a = room.players[0].id;
         let b = room.players[1].id;
@@ -1548,10 +1563,42 @@ mod tests {
             leftover: 2,
         });
         room.phase = GamePhase::StealWindow;
-        let err = room.steal(b).unwrap_err();
-        assert!(err.contains("over") || err.contains("10,000"));
-        assert_eq!(room.phase, GamePhase::StealWindow);
+        room.steal(b).unwrap();
+        // Banker does not receive the pending points — they were burned.
         assert_eq!(room.players[0].score, 1000);
+        assert_eq!(room.players[1].score, 9500);
+        assert!(room.pending_bank.is_none());
+        assert_eq!(room.phase, GamePhase::Playing);
+        // Stealer spent their turn; play continues with the banker (only other player).
+        assert_eq!(room.current_player().unwrap().id, a);
+        assert!(room.bust_showing);
+        assert!(room.status_message.contains("busted"));
+        assert!(
+            room.status_message.contains("gone") || room.status_message.contains("over")
+        );
+    }
+
+    #[test]
+    fn steal_overshoot_works_in_farkle_too() {
+        let mut room = room_with_two();
+        room.mode = GameMode::Farkle;
+        let a = room.players[0].id;
+        let b = room.players[1].id;
+        room.players[0].score = 2000;
+        room.players[0].on_board = true;
+        room.players[1].score = 9800;
+        room.players[1].on_board = true;
+        room.pending_bank = Some(PendingBank {
+            player_id: a,
+            points: 500,
+            leftover: 3,
+        });
+        room.phase = GamePhase::StealWindow;
+        room.steal(b).unwrap();
+        assert_eq!(room.players[0].score, 2000);
+        assert_eq!(room.players[1].score, 9800);
+        assert!(room.bust_showing);
+        assert!(room.status_message.to_lowercase().contains("bust"));
     }
 
     #[test]

@@ -23,8 +23,8 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com) (`ghcr.io/jason
 ## Rules (summary)
 
 - Host picks **Bones** or **Farkle** in the lobby, the score needed to get on the board (defaults: 1,000 / 500), and can set or disable idle forfeit (off by default).
-- 1s = 100, 5s = 50; 3 of a kind = face × 100; 4 of a kind = face × 200; three 1s = 1000.
+- 1s = 100, 5s = 50; 3 of a kind = face × 100 (three 1s = 1000); 4 of a kind = 2× the 3-of-a-kind score (four 1s = 2000).
 - Bones: five of a kind wins instantly.
 - Farkle extras: three pairs = 1500, straight 1–6 = 1500, two triplets = 2500; 5 / 6 of a kind = face × 300 / 400 (1s: 3000 / 4000).
-- Once on the board, steal leftover dice from the player before you.
+- Once on the board, you may always steal leftover dice from the player before you — even if that would go over 10,000. An overshooting steal busts: you score nothing, and the stolen points are gone (so you can burn a bank to block a win).
 - First to **exactly 10,000** wins.
