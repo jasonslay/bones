@@ -478,7 +478,8 @@ impl Room {
             return false;
         }
         // Steal is always offered when the next player is on the board — even if
-        // taking it would go over the win score (that steal busts and burns the bank).
+        // taking it would go over the win score. That sacrificial steal still rolls:
+        // a scoring die burns the bank; a bust returns the points to the banker.
         self.players
             .get(self.next_player_index())
             .is_some_and(|p| !p.forfeited && p.on_board)
@@ -555,17 +556,30 @@ impl Room {
 
         let bust = |room: &mut Room, overshoot: bool| {
             if let Some((banker_id, points)) = steal_from {
-                if let Some(idx) = room.player_index(banker_id) {
-                    room.players[idx].score += points;
-                }
-                room.status_message = if overshoot {
-                    format!(
-                        "{name} busted the steal — nothing scores without going over {}.",
+                // Sacrificial steal: bank alone already overshoots. A scoring roll
+                // (overshoot bust) burns the points; a no-score bust returns them.
+                let already_over = room.current_player().is_some_and(|p| {
+                    p.score.saturating_add(room.turn_points) > room.win_score
+                });
+                if overshoot && already_over {
+                    room.status_message = format!(
+                        "{name} stole and busted — {} would go over {}. Those points are gone.",
+                        format_points(points),
                         format_points(room.win_score)
-                    )
+                    );
                 } else {
-                    format!("{name} busted the steal.")
-                };
+                    if let Some(idx) = room.player_index(banker_id) {
+                        room.players[idx].score += points;
+                    }
+                    room.status_message = if overshoot {
+                        format!(
+                            "{name} busted the steal — nothing scores without going over {}.",
+                            format_points(room.win_score)
+                        )
+                    } else {
+                        format!("{name} busted the steal.")
+                    };
+                }
             } else {
                 room.status_message = if overshoot {
                     format!(
@@ -848,9 +862,6 @@ impl Room {
             return Err("No leftover dice".into());
         }
 
-        let name = next_player.name.clone();
-        let would_overshoot = next_player.score.saturating_add(pending.points) > self.win_score;
-
         self.turn_index = next;
         self.turn_points = pending.points;
         self.pending_bank = None;
@@ -858,22 +869,9 @@ impl Room {
         self.steal_leftover = 0;
         self.selected.clear();
 
-        // Sacrificial steal: taking the bank would go over the win score. Bust immediately,
-        // score nothing, and consume the banked points so nobody else can claim them.
-        if would_overshoot {
-            self.dice.clear();
-            self.awaiting_keep = false;
-            self.turn_points = 0;
-            self.status_message = format!(
-                "{name} stole and busted — {} would go over {}. Those points are gone.",
-                format_points(pending.points),
-                format_points(self.win_score)
-            );
-            // keep_dice=true preserves this bust message and sets bust_showing.
-            self.begin_next_turn(true);
-            return Ok(());
-        }
-
+        // Always roll leftover dice — including sacrificial overshoot steals.
+        // resolve_rolled_dice burns the bank only when the roll scores; a bust
+        // returns the pending points to the banker.
         self.dice = roll_n(pending.leftover);
         self.awaiting_keep = true;
         self.bust_showing = false;
@@ -1583,7 +1581,7 @@ mod tests {
     }
 
     #[test]
-    fn steal_overshoot_busts_and_consumes_bank() {
+    fn steal_overshoot_still_rolls_leftover_dice() {
         let mut room = room_with_two();
         let a = room.players[0].id;
         let b = room.players[1].id;
@@ -1598,22 +1596,62 @@ mod tests {
         });
         room.phase = GamePhase::StealWindow;
         room.steal(b).unwrap();
-        // Banker does not receive the pending points — they were burned.
-        assert_eq!(room.players[0].score, 1000);
-        assert_eq!(room.players[1].score, 9500);
         assert!(room.pending_bank.is_none());
-        assert_eq!(room.phase, GamePhase::Playing);
-        // Stealer spent their turn; play continues with the banker (only other player).
-        assert_eq!(room.current_player().unwrap().id, a);
-        assert!(room.bust_showing);
-        assert!(room.status_message.contains("busted"));
-        assert!(
-            room.status_message.contains("gone") || room.status_message.contains("over")
-        );
+        // Leftover dice were rolled — either still selecting, or a bust left them showing.
+        assert_eq!(room.dice.len(), 2);
+        assert!(room.awaiting_keep || room.bust_showing);
     }
 
     #[test]
-    fn steal_overshoot_works_in_farkle_too() {
+    fn steal_overshoot_scoring_roll_burns_bank() {
+        let mut room = room_with_two();
+        let a = room.players[0].id;
+        let b = room.players[1].id;
+        room.players[0].score = 1000;
+        room.players[0].on_board = true;
+        room.players[1].score = 9500;
+        room.players[1].on_board = true;
+        room.turn_index = 1;
+        room.turn_points = 1000;
+        room.dice = vec![1, 2];
+        room.awaiting_keep = true;
+        room.bust_showing = false;
+        room.resolve_rolled_dice(b, Some((a, 1000))).unwrap();
+        // Scoring die on an already-over bank burns the points.
+        assert_eq!(room.players[0].score, 1000);
+        assert_eq!(room.players[1].score, 9500);
+        assert_eq!(room.current_player().unwrap().id, a);
+        assert!(room.bust_showing);
+        assert!(room.status_message.contains("gone") || room.status_message.contains("over"));
+        assert_eq!(room.dice, vec![1, 2]);
+    }
+
+    #[test]
+    fn steal_overshoot_bust_roll_returns_bank() {
+        let mut room = room_with_two();
+        let a = room.players[0].id;
+        let b = room.players[1].id;
+        room.players[0].score = 1000;
+        room.players[0].on_board = true;
+        room.players[1].score = 9500;
+        room.players[1].on_board = true;
+        room.turn_index = 1;
+        room.turn_points = 1000;
+        room.dice = vec![2, 3];
+        room.awaiting_keep = true;
+        room.bust_showing = false;
+        room.resolve_rolled_dice(b, Some((a, 1000))).unwrap();
+        // No scoring die — banker keeps the pending total.
+        assert_eq!(room.players[0].score, 2000);
+        assert_eq!(room.players[1].score, 9500);
+        assert_eq!(room.current_player().unwrap().id, a);
+        assert!(room.bust_showing);
+        assert!(room.status_message.contains("busted the steal"));
+        assert_eq!(room.dice, vec![2, 3]);
+    }
+
+    #[test]
+    fn steal_overshoot_scoring_roll_burns_in_farkle_too() {
         let mut room = room_with_two();
         room.mode = GameMode::Farkle;
         let a = room.players[0].id;
@@ -1622,17 +1660,16 @@ mod tests {
         room.players[0].on_board = true;
         room.players[1].score = 9800;
         room.players[1].on_board = true;
-        room.pending_bank = Some(PendingBank {
-            player_id: a,
-            points: 500,
-            leftover: 3,
-        });
-        room.phase = GamePhase::StealWindow;
-        room.steal(b).unwrap();
+        room.turn_index = 1;
+        room.turn_points = 500;
+        room.dice = vec![5, 2, 4];
+        room.awaiting_keep = true;
+        room.bust_showing = false;
+        room.resolve_rolled_dice(b, Some((a, 500))).unwrap();
         assert_eq!(room.players[0].score, 2000);
         assert_eq!(room.players[1].score, 9800);
         assert!(room.bust_showing);
-        assert!(room.status_message.to_lowercase().contains("bust"));
+        assert!(room.status_message.contains("gone") || room.status_message.contains("over"));
     }
 
     #[test]

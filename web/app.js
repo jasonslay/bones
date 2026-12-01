@@ -580,7 +580,7 @@ function rulesForGame(g) {
   const limit = formatScore(winScore(g));
   const sharedTail = [
     `First to <strong>exactly ${limit}</strong> wins`,
-    `On the board? You can always steal leftover dice — even if it would go over ${limit} (that steal busts and burns the points)`,
+    `On the board? You can always steal leftover dice — even if it would go over ${limit} (roll a scoring die to bust and burn the points; otherwise they keep the bank)`,
     idle,
   ];
   if (mode === "farkle") {
@@ -1156,7 +1156,7 @@ function actionSpecs(g) {
       if (wouldBust) {
         note(
           "steal-bust-warn",
-          `Stealing ${formatScore(pending)} would go over ${formatScore(limit)} — you bust and those points are gone.`,
+          `Stealing ${formatScore(pending)} would go over ${formatScore(limit)} — roll a scoring die to bust and burn those points; a bust lets them keep the bank.`,
         );
       }
       btn("steal", wouldBust ? "Steal & bust" : "Steal!", "steal");
