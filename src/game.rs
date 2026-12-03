@@ -1738,4 +1738,41 @@ mod tests {
         assert_ne!(room.players[1].id, old_id);
         assert_eq!(room.phase, GamePhase::Playing);
     }
+
+    /// Chi-square goodness-of-fit of `roll_n` against a fair d6.
+    ///
+    /// Rolls ~1e6 faces through the real server-side path (`rand::rng()` +
+    /// `random_range(1..=6)`). Critical value ≈25.74 is χ²_{5, 0.0001}:
+    /// meaningful for catching bias, ~0.01% false-reject rate in CI.
+    #[test]
+    fn roll_n_chi_square_uniformity() {
+        const N: usize = 1_000_000;
+        const FACES: usize = 6;
+        // χ² critical value, 5 degrees of freedom, α = 0.0001.
+        const CRITICAL: f64 = 25.74;
+
+        let rolls = roll_n(N);
+        assert_eq!(rolls.len(), N);
+
+        let mut counts = [0u64; FACES];
+        for &face in &rolls {
+            assert!((1..=6).contains(&face), "out-of-range face: {face}");
+            counts[(face - 1) as usize] += 1;
+        }
+
+        let expected = N as f64 / FACES as f64;
+        let chi_sq: f64 = counts
+            .iter()
+            .map(|&observed| {
+                let diff = observed as f64 - expected;
+                diff * diff / expected
+            })
+            .sum();
+
+        eprintln!("roll_n chi-square={chi_sq:.4} counts={counts:?}");
+        assert!(
+            chi_sq < CRITICAL,
+            "chi-square {chi_sq} exceeded critical value {CRITICAL} (counts={counts:?})"
+        );
+    }
 }
