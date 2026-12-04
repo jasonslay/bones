@@ -1,7 +1,7 @@
 //! Golden vectors shared with the browser (`fixtures/scoring.json`).
 
 use bones::protocol::GameMode;
-use bones::scoring::{can_keep_die, score_dice, score_held};
+use bones::scoring::{can_keep_die, has_playable_keep, score_dice, score_held, selection_playable};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -24,6 +24,16 @@ struct FixtureCase {
     want: Option<FixtureWant>,
     #[serde(default)]
     keep: Option<bool>,
+    #[serde(default)]
+    score: u32,
+    #[serde(default)]
+    turn_points: u32,
+    #[serde(default)]
+    on_board: bool,
+    #[serde(default)]
+    win_score: u32,
+    #[serde(default)]
+    playable: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +94,39 @@ fn scoring_fixtures_match_rust() {
                 let index = case.index.expect("can_keep_die needs index");
                 let want = case.keep.expect("can_keep_die needs keep");
                 assert_eq!(can_keep_die(mode, &case.dice, index), want, "{}", case.id);
+            }
+            "has_playable_keep" => {
+                let want = case.playable.expect("has_playable_keep needs playable");
+                assert_eq!(
+                    has_playable_keep(
+                        mode,
+                        &case.dice,
+                        case.score,
+                        case.turn_points,
+                        case.on_board,
+                        case.win_score,
+                    ),
+                    want,
+                    "{}",
+                    case.id
+                );
+            }
+            "selection_playable" => {
+                let want = case.playable.expect("selection_playable needs playable");
+                assert_eq!(
+                    selection_playable(
+                        mode,
+                        &case.dice,
+                        &case.selected,
+                        case.score,
+                        case.turn_points,
+                        case.on_board,
+                        case.win_score,
+                    ),
+                    want,
+                    "{}",
+                    case.id
+                );
             }
             other => panic!("unknown op {other} in {}", case.id),
         }

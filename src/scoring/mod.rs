@@ -305,6 +305,32 @@ pub fn has_playable_keep(
     false
 }
 
+/// Whether a scored selection is usable while on the board (exact `win_score` cap).
+pub fn selection_playable(
+    mode: GameMode,
+    dice: &[u8],
+    selected: &[usize],
+    score: u32,
+    turn_points: u32,
+    on_board: bool,
+    win_score: u32,
+) -> bool {
+    let Some(held) = score_held(mode, dice, selected) else {
+        return false;
+    };
+    if held.auto_win {
+        return true;
+    }
+    if held.points == 0 {
+        return false;
+    }
+    if !on_board {
+        return true;
+    }
+    let pending = turn_points.saturating_add(held.points);
+    score.saturating_add(pending) <= win_score
+}
+
 #[cfg(test)]
 pub fn score_selection(mode: GameMode, dice: &[u8], selected: &[usize]) -> Option<ScoreOutcome> {
     if selected.is_empty() {

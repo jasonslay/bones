@@ -5,7 +5,13 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canKeepDie, scoreDice, scoreHeld } from "../web/scoring.js";
+import {
+  canKeepDie,
+  hasPlayableKeep,
+  scoreDice,
+  scoreHeld,
+  selectionPlayable,
+} from "../web/scoring.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const file = JSON.parse(readFileSync(join(root, "fixtures/scoring.json"), "utf8"));
@@ -41,6 +47,27 @@ for (const c of file.cases) {
   } else if (c.op === "can_keep_die") {
     const got = canKeepDie(mode, c.dice, c.index);
     ok = got === c.keep;
+    if (!ok) detail = `got ${got}`;
+  } else if (c.op === "has_playable_keep") {
+    const got = hasPlayableKeep(
+      mode,
+      c.dice,
+      c.score,
+      c.turn_points,
+      c.on_board,
+      c.win_score,
+    );
+    ok = got === c.playable;
+    if (!ok) detail = `got ${got}`;
+  } else if (c.op === "selection_playable") {
+    const got = selectionPlayable(
+      scoreHeld(mode, c.dice, c.selected),
+      c.score,
+      c.turn_points,
+      c.on_board,
+      c.win_score,
+    );
+    ok = got === c.playable;
     if (!ok) detail = `got ${got}`;
   } else {
     console.error(`unknown op ${c.op} in ${c.id}`);

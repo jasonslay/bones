@@ -1,4 +1,9 @@
-import { canKeepDie, ofAKindWinLabel, scoreHeld } from "/scoring.js?v=0";
+import {
+  canKeepDie,
+  ofAKindWinLabel,
+  scoreHeld,
+  selectionPlayable as heldPlayableUnderCap,
+} from "/scoring.js?v=0";
 
 const PIP_XY = {
   1: [[50, 50]],
@@ -873,12 +878,14 @@ function currentPlayer(g) {
 
 /** Selection is usable for roll/bank (scores, and won't go over the limit if on the board). */
 function selectionPlayable(g, held) {
-  if (held.autoWin) return true;
-  if (!(held.points > 0)) return false;
   const me = currentPlayer(g);
-  if (!me?.on_board) return true;
-  const pending = g.turn_points + held.points;
-  return me.score + pending <= winScore(g);
+  return heldPlayableUnderCap(
+    held,
+    me?.score ?? 0,
+    g.turn_points,
+    !!me?.on_board,
+    winScore(g),
+  );
 }
 
 function updateTurnScore(g) {
