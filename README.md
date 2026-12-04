@@ -32,11 +32,9 @@ cargo clippy -- -D warnings
 node scripts/check-scoring-fixtures.mjs
 ```
 
-**Scoring:** The server enforces rules in `src/scoring.rs`. The browser only mirrors them for UI hints in `web/scoring.js`. Both must match `fixtures/scoring.json` — add or change cases there whenever you touch rules, then run the Rust test and the Node script (CI runs both).
+**Tests:** Unit tests live next to the code as `src/<module>/tests.rs` (e.g. `src/game/tests.rs`). Integration tests are under `tests/` (fixture JSON parity is `tests/scoring_fixtures.rs`).
 
-```bash
-cargo test scoring_fixtures_match_rust
-```
+**Scoring:** The server enforces rules in `src/scoring/mod.rs`. The browser only mirrors them for UI hints in `web/scoring.js`. Both must match `fixtures/scoring.json` — add or change cases there whenever you touch rules, then run `cargo test scoring_fixtures_match_rust` and the Node script (CI runs both).
 
 Optional Valkey integration test (requires a server):
 

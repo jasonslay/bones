@@ -6,6 +6,10 @@ rust-version = "1.100"
 description = "Bones — a high-risk 5-dice multiplayer game"
 license = "MIT"
 
+[lib]
+name = "bones"
+path = "src/lib.rs"
+
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 bevy = { version = "0.20.1", default-features = false }
@@ -28,6 +32,9 @@ tower-http = { version = "0.7", features = ["fs", "set-header", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
 
 [[bin]]
 name = "bones"
