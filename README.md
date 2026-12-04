@@ -8,21 +8,48 @@ A multiplayer web dice table for **Bones** (5 dice) and **Farkle** (6 dice). Cre
 cargo run --release
 ```
 
-Binds to `0.0.0.0:8080` by default (`BONES_ADDR` to override). Open that host from other devices on the network.
-
-Set `VALKEY_URL` (e.g. `redis://127.0.0.1:6379/`) so room state is shared across processes; without it, rooms live in memory on that instance only. Production uses Valkey 8 in the `bones` namespace (`valkey/valkey:8-alpine`).
-
-Scoring rules in `src/scoring.rs` and `web/scoring.js` are kept in sync via `fixtures/scoring.json` (`cargo test scoring_fixtures_match_rust`, `node scripts/check-scoring-fixtures.mjs`).
-
-Invite links always include the room code, e.g. `http://10.1.20.28:8080/g/ABC12`.
+Binds to `0.0.0.0:8080` by default. Open that host from other devices on the network. Invite links include the room code, e.g. `http://10.1.20.28:8080/g/ABC12`.
 
 Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish to `ghcr.io/jasonslay/bones`; CI pins the short SHA tag in [jts-pi-cluster](https://github.com/jasonslay/jts-pi-cluster) so Argo CD rolls out on each main build.
 
+## Configuration
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `BONES_ADDR` | `0.0.0.0:8080` | HTTP/WebSocket listen address |
+| `BONES_WEB_DIR` | `./web` (or crate `web/`) | Static UI root |
+| `VALKEY_URL` | *(unset)* | Shared room state, e.g. `redis://127.0.0.1:6379/`. Without it, rooms live in memory on that process only. Prod uses Valkey 8 (`valkey/valkey:8-alpine`) in the `bones` namespace. |
+| `RUST_LOG` | `bones=info,tower_http=info` | Tracing filter |
+| `PUSHOVER_API_TOKEN` / `PUSHOVER_USER_KEY` | *(unset)* | Optional in-game bug reports via Pushover |
+
+## Develop
+
+Pull requests and pushes to `main` run **CI** (`.github/workflows/ci.yml`): `cargo test`, `cargo clippy -- -D warnings`, and the scoring fixture check below. Docker images build on `main` via `.github/workflows/docker-publish.yml`.
+
+```bash
+cargo test
+cargo clippy -- -D warnings
+node scripts/check-scoring-fixtures.mjs
+```
+
+**Scoring:** The server enforces rules in `src/scoring.rs`. The browser only mirrors them for UI hints in `web/scoring.js`. Both must match `fixtures/scoring.json` — add or change cases there whenever you touch rules, then run the Rust test and the Node script (CI runs both).
+
+```bash
+cargo test scoring_fixtures_match_rust
+```
+
+Optional Valkey integration test (requires a server):
+
+```bash
+export VALKEY_URL=redis://127.0.0.1:6379/
+cargo test create_update_and_conflict -- --ignored
+```
+
 ## Stack
 
-- Rust 2024, **Bevy 0.19.1** (headless rooms/turns)
+- Rust 2024 (toolchain in `rust-toolchain.toml`), **Bevy 0.19.1** (headless rooms/turns)
 - Axum HTTP + WebSocket
-- Static UI in `web/`
+- Static UI in `web/` (`app.js`, `scoring.js`)
 
 ## Rules (summary)
 
