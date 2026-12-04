@@ -1,9 +1,12 @@
 use crate::game::Room;
 use crate::plugin::NetChannels;
 use futures_util::StreamExt;
-use redis::AsyncCommands;
-use redis::Client;
-use redis::aio::ConnectionManager;
+use valkey::AsyncCommands;
+use valkey::Client;
+use valkey::RedisError as ValkeyError;
+use valkey::RedisResult as ValkeyResult;
+use valkey::aio::ConnectionManager;
+use valkey::{ErrorKind, Script, cmd};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -13,6 +16,7 @@ use uuid::Uuid;
 const ROOM_TTL_SECS: u64 = 3_600;
 const CHANNEL: &str = "bones:rooms";
 
+// Valkey Lua scripts use `redis.call` (compatibility API).
 const SAVE_LUA: &str = r#"
 if ARGV[2] == 'new' then
   local ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', tonumber(ARGV[3]))
@@ -47,7 +51,7 @@ pub struct Store {
 }
 
 impl Store {
-    pub async fn connect(url: &str, handle: tokio::runtime::Handle) -> redis::RedisResult<Self> {
+    pub async fn connect(url: &str, handle: tokio::runtime::Handle) -> ValkeyResult<Self> {
         let client = Client::open(url)?;
         let conn = ConnectionManager::new(client.clone()).await?;
         Ok(Self {
@@ -57,9 +61,9 @@ impl Store {
         })
     }
 
-    pub async fn ping_async(&self) -> redis::RedisResult<()> {
+    pub async fn ping_async(&self) -> ValkeyResult<()> {
         let mut conn = self.conn.clone();
-        let _: String = redis::cmd("PING").query_async(&mut conn).await?;
+        let _: String = cmd("PING").query_async(&mut conn).await?;
         Ok(())
     }
 
@@ -126,7 +130,7 @@ impl Store {
         channels: NetChannels,
         mut shutdown: watch::Receiver<bool>,
         ready: Option<tokio::sync::oneshot::Sender<()>>,
-    ) -> redis::RedisResult<()> {
+    ) -> ValkeyResult<()> {
         if *shutdown.borrow() {
             return Ok(());
         }
@@ -172,28 +176,28 @@ impl Store {
         format!("bones:seat:{seat}")
     }
 
-    async fn get_async(&self, code: &str) -> redis::RedisResult<Option<Room>> {
+    async fn get_async(&self, code: &str) -> ValkeyResult<Option<Room>> {
         let mut conn = self.conn.clone();
         let raw: Option<String> = conn.get(Self::room_key(code)).await?;
         Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
     }
 
-    async fn save_async(&self, room: &Room, expected: Option<u64>) -> redis::RedisResult<bool> {
+    async fn save_async(&self, room: &Room, expected: Option<u64>) -> ValkeyResult<bool> {
         let json = serde_json::to_string(room).map_err(|e| {
-            redis::RedisError::from((redis::ErrorKind::Client, "room json", e.to_string()))
+            ValkeyError::from((ErrorKind::Client, "room json", e.to_string()))
         })?;
         let event = serde_json::to_string(&StoreEvent::Upsert {
             room: Box::new(room.clone()),
         })
         .map_err(|e| {
-            redis::RedisError::from((redis::ErrorKind::Client, "event json", e.to_string()))
+            ValkeyError::from((ErrorKind::Client, "event json", e.to_string()))
         })?;
         let expected = match expected {
             None => "new".to_string(),
             Some(v) => v.to_string(),
         };
         let mut conn = self.conn.clone();
-        let script = redis::Script::new(SAVE_LUA);
+        let script = Script::new(SAVE_LUA);
         let mut invoke = script.prepare_invoke();
         invoke.key(Self::room_key(&room.code));
         for player in &room.players {
@@ -211,12 +215,12 @@ impl Store {
         Ok(saved == 1)
     }
 
-    async fn delete_async(&self, code: &str) -> redis::RedisResult<()> {
+    async fn delete_async(&self, code: &str) -> ValkeyResult<()> {
         let event = serde_json::to_string(&StoreEvent::Delete {
             code: code.to_string(),
         })
         .map_err(|e| {
-            redis::RedisError::from((redis::ErrorKind::Client, "event json", e.to_string()))
+            ValkeyError::from((ErrorKind::Client, "event json", e.to_string()))
         })?;
         let mut conn = self.conn.clone();
         let _: () = conn.del(Self::room_key(code)).await?;
@@ -224,27 +228,27 @@ impl Store {
         Ok(())
     }
 
-    async fn get_seat_async(&self, seat: Uuid) -> redis::RedisResult<Option<String>> {
+    async fn get_seat_async(&self, seat: Uuid) -> ValkeyResult<Option<String>> {
         let mut conn = self.conn.clone();
         conn.get(Self::seat_key(seat)).await
     }
 
-    async fn set_seat_async(&self, seat: Uuid, code: &str) -> redis::RedisResult<()> {
+    async fn set_seat_async(&self, seat: Uuid, code: &str) -> ValkeyResult<()> {
         let mut conn = self.conn.clone();
         conn.set_ex(Self::seat_key(seat), code, ROOM_TTL_SECS).await
     }
 
-    async fn del_seat_async(&self, seat: Uuid) -> redis::RedisResult<()> {
+    async fn del_seat_async(&self, seat: Uuid) -> ValkeyResult<()> {
         let mut conn = self.conn.clone();
         conn.del(Self::seat_key(seat)).await
     }
 
-    async fn scan_all_async(&self) -> redis::RedisResult<Vec<Room>> {
+    async fn scan_all_async(&self) -> ValkeyResult<Vec<Room>> {
         let mut conn = self.conn.clone();
         let mut cursor: u64 = 0;
         let mut rooms = Vec::new();
         loop {
-            let (next, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+            let (next, keys): (u64, Vec<String>) = cmd("SCAN")
                 .arg(cursor)
                 .arg("MATCH")
                 .arg("bones:room:*")

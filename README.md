@@ -18,7 +18,7 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 |----------|---------|---------|
 | `BONES_ADDR` | `0.0.0.0:8080` | HTTP/WebSocket listen address |
 | `BONES_WEB_DIR` | `./web` (or crate `web/`) | Static UI root |
-| `VALKEY_URL` | *(unset)* | Shared room state, e.g. `redis://127.0.0.1:6379/`. Without it, rooms live in memory on that process only. Prod uses Valkey 8 (`valkey/valkey:8-alpine`) in the `bones` namespace. |
+| `VALKEY_URL` | *(unset)* | Shared room state, e.g. `valkey://127.0.0.1:6379/`. Without it, rooms live in memory on that process only. Prod uses Valkey 8 (`valkey/valkey:8-alpine`) in the `bones` namespace. |
 | `RUST_LOG` | `bones=info,tower_http=info` | Tracing filter |
 | `PUSHOVER_API_TOKEN` / `PUSHOVER_USER_KEY` | *(unset)* | Optional in-game bug reports via Pushover |
 
@@ -39,7 +39,7 @@ node scripts/check-scoring-fixtures.mjs
 Optional Valkey integration test (requires a server):
 
 ```bash
-export VALKEY_URL=redis://127.0.0.1:6379/
+export VALKEY_URL=valkey://127.0.0.1:6379/
 cargo test create_update_and_conflict -- --ignored
 ```
 

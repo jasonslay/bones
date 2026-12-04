@@ -15,7 +15,7 @@ axum = { version = "0.8", features = ["ws"] }
 bevy = { version = "0.20.1", default-features = false }
 futures-util = "0.3"
 rand = "0.10.4"
-redis = { version = "1.8", features = ["tokio-comp", "connection-manager"] }
+valkey = { package = "redis", version = "1.8", features = ["tokio-comp", "connection-manager"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
