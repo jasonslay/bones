@@ -31,6 +31,18 @@
     { "id": "keep_triple_six", "op": "can_keep_die", "mode": "bones", "dice": [1, 6, 6, 6, 2], "index": 1, "keep": true },
     { "id": "keep_dead_two", "op": "can_keep_die", "mode": "bones", "dice": [1, 6, 6, 6, 2], "index": 4, "keep": false },
     { "id": "keep_five", "op": "can_keep_die", "mode": "bones", "dice": [5, 2, 3, 4, 6], "index": 0, "keep": true },
-    { "id": "keep_farkle_straight_any", "op": "can_keep_die", "mode": "farkle", "dice": [1, 2, 3, 4, 5, 6], "index": 3, "keep": true }
+    { "id": "keep_farkle_straight_any", "op": "can_keep_die", "mode": "farkle", "dice": [1, 2, 3, 4, 5, 6], "index": 3, "keep": true },
+
+    { "id": "has_playable_lone_five_near_cap", "op": "has_playable_keep", "mode": "farkle", "dice": [2, 4, 5, 3, 3, 3], "score": 9800, "turn_points": 0, "on_board": true, "win_score": 10000, "playable": true },
+    { "id": "has_playable_none_when_all_overshoot", "op": "has_playable_keep", "mode": "farkle", "dice": [2, 4, 3, 3, 3, 6], "score": 9800, "turn_points": 0, "on_board": true, "win_score": 10000, "playable": false },
+    { "id": "has_playable_off_board_any_score", "op": "has_playable_keep", "mode": "farkle", "dice": [2, 4, 3, 3, 3, 6], "score": 0, "turn_points": 0, "on_board": false, "win_score": 10000, "playable": true },
+
+    { "id": "selection_triple_threes_overshoot", "op": "selection_playable", "mode": "farkle", "dice": [2, 4, 5, 3, 3, 3], "selected": [3, 4, 5], "score": 9800, "turn_points": 0, "on_board": true, "win_score": 10000, "playable": false },
+    { "id": "selection_lone_five_fits", "op": "selection_playable", "mode": "farkle", "dice": [2, 4, 5, 3, 3, 3], "selected": [2], "score": 9800, "turn_points": 0, "on_board": true, "win_score": 10000, "playable": true },
+    { "id": "selection_with_turn_points_exact", "op": "selection_playable", "mode": "bones", "dice": [1, 2, 3, 4, 5], "selected": [0], "score": 9700, "turn_points": 200, "on_board": true, "win_score": 10000, "playable": true },
+    { "id": "selection_with_turn_points_over", "op": "selection_playable", "mode": "bones", "dice": [1, 1, 2, 3, 4], "selected": [0, 1], "score": 9700, "turn_points": 200, "on_board": true, "win_score": 10000, "playable": false },
+    { "id": "selection_off_board_overshoot_ok", "op": "selection_playable", "mode": "farkle", "dice": [2, 4, 5, 3, 3, 3], "selected": [3, 4, 5], "score": 9800, "turn_points": 0, "on_board": false, "win_score": 10000, "playable": true },
+    { "id": "selection_invalid_none", "op": "selection_playable", "mode": "bones", "dice": [2, 3, 4, 6, 6], "selected": [0, 1], "score": 5000, "turn_points": 0, "on_board": true, "win_score": 10000, "playable": false },
+    { "id": "selection_auto_win_always", "op": "selection_playable", "mode": "bones", "dice": [6, 6, 6, 6, 6], "selected": [0, 1, 2, 3, 4], "score": 9999, "turn_points": 500, "on_board": true, "win_score": 10000, "playable": true }
   ]
 }

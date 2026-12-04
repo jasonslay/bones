@@ -1,7 +1,5 @@
 use super::*;
 
-use super::*;
-
 #[test]
 fn singles() {
     assert_eq!(score_dice(GameMode::Bones, &[1]).unwrap().points, 100);
@@ -209,36 +207,4 @@ fn held_farkle_three_pairs() {
     let held = score_held(GameMode::Farkle, &dice, &[0, 1, 2, 3, 4, 5]).unwrap();
     assert_eq!(held.points, 1500);
     assert_eq!(held.used.len(), 6);
-}
-
-#[test]
-fn playable_keep_respects_win_cap() {
-    let dice = [2, 4, 5, 3, 3, 3];
-    // 9,800 + 300 from three 3s would overshoot, but the lone 5 still fits.
-    assert!(has_playable_keep(
-        GameMode::Farkle,
-        &dice,
-        9_800,
-        0,
-        true,
-        10_000
-    ));
-    // Only three 3s score — every keep overshoots.
-    assert!(!has_playable_keep(
-        GameMode::Farkle,
-        &[2, 4, 3, 3, 3, 6],
-        9_800,
-        0,
-        true,
-        10_000
-    ));
-    // Off the board, any scoring keep is playable.
-    assert!(has_playable_keep(
-        GameMode::Farkle,
-        &[2, 4, 3, 3, 3, 6],
-        0,
-        0,
-        false,
-        10_000
-    ));
 }

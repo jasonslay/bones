@@ -166,6 +166,49 @@ export function canKeepDie(mode, dice, index) {
   return fullHandSpecial(mode, dice);
 }
 
+/** True if some non-empty scoring selection stays at or under `winScore` when on the board. */
+export function hasPlayableKeep(
+  mode,
+  dice,
+  score,
+  turnPoints,
+  onBoard,
+  winScore,
+) {
+  const n = dice.length;
+  if (n === 0 || n > 16) return false;
+  for (let mask = 1; mask < 1 << n; mask++) {
+    const indices = [];
+    for (let i = 0; i < n; i++) {
+      if (mask & (1 << i)) indices.push(i);
+    }
+    const held = scoreHeld(mode, dice, indices);
+    if (!held) continue;
+    if (held.autoWin) return true;
+    if (!(held.points > 0)) continue;
+    if (!onBoard) return true;
+    const pending = turnPoints + held.points;
+    if (score + pending <= winScore) return true;
+  }
+  return false;
+}
+
+/** Whether a scored selection is usable while on the board (exact win cap). */
+export function selectionPlayable(
+  held,
+  score,
+  turnPoints,
+  onBoard,
+  winScore,
+) {
+  if (!held) return false;
+  if (held.autoWin) return true;
+  if (!(held.points > 0)) return false;
+  if (!onBoard) return true;
+  const pending = turnPoints + held.points;
+  return score + pending <= winScore;
+}
+
 /** @deprecated UI helper — prefer scoreHeld(mode, dice, indices). */
 export function scoreHeldFaces(faces, mode) {
   return scoreDice(mode, faces);
