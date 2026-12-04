@@ -297,13 +297,11 @@ fn leave_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
 }
 
 fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_code: Option<&str>) {
-    if let Some(store) = &channels.store {
-        if let Ok(Some(code)) = store.get_seat(seat_key) {
-            if keep_code != Some(code.as_str()) {
+    if let Some(store) = &channels.store
+        && let Ok(Some(code)) = store.get_seat(seat_key)
+            && keep_code != Some(code.as_str()) {
                 let _ = load_store_room(world, store, &code);
             }
-        }
-    }
 
     let targets: Vec<(String, Entity)> = world
         .resource::<GameRooms>()
@@ -316,23 +314,24 @@ fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_c
     let mut empty = Vec::new();
     let mut dirty = Vec::new();
     for (code, entity) in targets {
-        let Some(mut room) = world.get_mut::<Room>(entity) else {
-            continue;
+        let (old_id, _is_empty) = {
+            let Some(mut room) = world.get_mut::<Room>(entity) else {
+                continue;
+            };
+            let Some(pair) = room.vacate_seat(seat_key) else {
+                continue;
+            };
+            if pair.1 {
+                empty.push((code.clone(), entity));
+            } else {
+                dirty.push(code.clone());
+            }
+            pair
         };
-        let Some((old_id, is_empty)) = room.vacate_seat(seat_key) else {
-            continue;
-        };
-        if is_empty {
-            empty.push((code.clone(), entity));
-        } else {
-            dirty.push(code.clone());
-        }
-        drop(room);
-        if let Ok(mut map) = channels.player_rooms.lock() {
-            if map.get(&old_id).is_some_and(|c| c == &code) {
+        if let Ok(mut map) = channels.player_rooms.lock()
+            && map.get(&old_id).is_some_and(|c| c == &code) {
                 map.remove(&old_id);
             }
-        }
         if let Some(store) = &channels.store {
             let _ = store.del_seat(seat_key);
         }
@@ -345,11 +344,10 @@ fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_c
         }
     }
     for (code, entity) in &empty {
-        if let Some(store) = &channels.store {
-            if let Err(err) = store.delete(code) {
+        if let Some(store) = &channels.store
+            && let Err(err) = store.delete(code) {
                 tracing::warn!("valkey delete {code}: {err}");
             }
-        }
         world.despawn(*entity);
     }
     for code in dirty {
@@ -451,11 +449,10 @@ fn join_or_reclaim(
     }
 
     vacate_seat(world, channels, seat_key, Some(code));
-    if let Some(store) = &channels.store {
-        if let Err(err) = store.set_seat(seat_key, code) {
+    if let Some(store) = &channels.store
+        && let Err(err) = store.set_seat(seat_key, code) {
             tracing::warn!("valkey seat: {err}");
         }
-    }
     persist_existing(world, channels, code);
     track_membership(channels, player_id, code);
     send(
@@ -627,17 +624,22 @@ fn persist_existing(world: &mut World, channels: &NetChannels, code: &str) {
     let Some(entity) = world.resource::<GameRooms>().by_code.get(code).copied() else {
         return;
     };
-    let Some(mut room) = world.get_mut::<Room>(entity) else {
-        return;
-    };
-    match store.update(&mut room) {
-        Ok(true) => {}
-        Ok(false) => {
-            drop(room);
-            tracing::debug!("valkey conflict on {code}; reloading");
-            let _ = load_store_room(world, store, code);
+    let reload = {
+        let Some(mut room) = world.get_mut::<Room>(entity) else {
+            return;
+        };
+        match store.update(&mut room) {
+            Ok(true) => false,
+            Ok(false) => true,
+            Err(err) => {
+                tracing::warn!("valkey update {code}: {err}");
+                false
+            }
         }
-        Err(err) => tracing::warn!("valkey update {code}: {err}"),
+    };
+    if reload {
+        tracing::debug!("valkey conflict on {code}; reloading");
+        let _ = load_store_room(world, store, code);
     }
 }
 
@@ -657,7 +659,7 @@ fn apply_remote_events(world: &mut World, channels: &NetChannels) {
                     .get(&code)
                     .and_then(|e| world.get::<Room>(*e))
                     .is_some_and(|local| local.version >= incoming);
-                upsert_room(world, room);
+                upsert_room(world, *room);
                 if !skip {
                     broadcast_room(world, channels, &code);
                 }
@@ -726,16 +728,15 @@ fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
     send(
         channels,
         player_id,
-        ServerMessage::State(room.view_for(player_id)),
+        ServerMessage::State(Box::new(room.view_for(player_id))),
     );
 }
 
 fn send(channels: &NetChannels, player_id: Uuid, msg: ServerMessage) {
-    if let Ok(map) = channels.outbound.lock() {
-        if let Some(tx) = map.get(&player_id) {
+    if let Ok(map) = channels.outbound.lock()
+        && let Some(tx) = map.get(&player_id) {
             let _ = tx.send(msg);
         }
-    }
 }
 
 pub fn broadcast_room(world: &World, channels: &NetChannels, code: &str) {
@@ -759,7 +760,7 @@ pub fn broadcast_room(world: &World, channels: &NetChannels, code: &str) {
     }
     for pid in players {
         let view = room.view_for(pid);
-        send(channels, pid, ServerMessage::State(view));
+        send(channels, pid, ServerMessage::State(Box::new(view)));
     }
 }
 
@@ -774,11 +775,13 @@ fn check_forfeit_timeouts(world: &mut World) {
         .collect();
     let mut dirty = Vec::new();
     for (code, entity) in rooms {
-        let Some(mut room) = world.get_mut::<Room>(entity) else {
-            continue;
+        let timed_out = {
+            let Some(mut room) = world.get_mut::<Room>(entity) else {
+                continue;
+            };
+            room.check_timeout(now)
         };
-        if room.check_timeout(now) {
-            drop(room);
+        if timed_out {
             persist_existing(world, &channels, &code);
             dirty.push(code);
         }

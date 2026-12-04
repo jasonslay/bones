@@ -156,24 +156,21 @@ async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
     if !bevy_fresh(&state.channels, READY_BEVY_STALE_MS) {
         return (StatusCode::SERVICE_UNAVAILABLE, "bevy");
     }
-    if let Some(store) = &state.channels.store {
-        if store.ping_async().await.is_err() {
+    if let Some(store) = &state.channels.store
+        && store.ping_async().await.is_err() {
             return (StatusCode::SERVICE_UNAVAILABLE, "valkey");
         }
-    }
     (StatusCode::OK, "ok")
 }
 
 fn asset_ver(web_dir: &Path) -> String {
     let mut max = 0u64;
     for name in ["app.js", "styles.css", "index.html", "qr.js"] {
-        if let Ok(meta) = std::fs::metadata(web_dir.join(name)) {
-            if let Ok(modified) = meta.modified() {
-                if let Ok(dur) = modified.duration_since(UNIX_EPOCH) {
+        if let Ok(meta) = std::fs::metadata(web_dir.join(name))
+            && let Ok(modified) = meta.modified()
+                && let Ok(dur) = modified.duration_since(UNIX_EPOCH) {
                     max = max.max(dur.as_secs());
                 }
-            }
-        }
     }
     if max == 0 {
         SystemTime::now()
@@ -284,13 +281,12 @@ async fn client_session(socket: WebSocket, state: AppState) {
                     state.channels.notify_bevy();
                 }
                 Err(err) => {
-                    if let Ok(map) = state.channels.outbound.lock() {
-                        if let Some(tx) = map.get(&player_id) {
+                    if let Ok(map) = state.channels.outbound.lock()
+                        && let Some(tx) = map.get(&player_id) {
                             let _ = tx.send(ServerMessage::Error {
                                 message: format!("Bad message: {err}"),
                             });
                         }
-                    }
                 }
             },
             Message::Close(_) => break,
