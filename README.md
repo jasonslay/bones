@@ -36,11 +36,11 @@ node scripts/check-scoring-fixtures.mjs
 
 **Scoring:** The server enforces rules in `src/scoring/mod.rs`. The browser only mirrors them for UI hints in `web/scoring.js`. Both must match `fixtures/scoring.json` — add or change cases there whenever you touch rules, then run `cargo test scoring_fixtures_match_rust` and the Node script (CI runs both).
 
-Optional Valkey integration test (requires a server):
+CI runs the Valkey store integration test against a `valkey/valkey:8-alpine` service container. To run it locally:
 
 ```bash
 export VALKEY_URL=valkey://127.0.0.1:6379/
-cargo test create_update_and_conflict -- --ignored
+cargo test create_update_and_conflict -- --include-ignored
 ```
 
 ## Stack
