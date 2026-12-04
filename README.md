@@ -47,7 +47,7 @@ cargo test create_update_and_conflict -- --ignored
 
 ## Stack
 
-- Rust 2024 (toolchain in `rust-toolchain.toml`), **Bevy 0.19.1** (headless rooms/turns)
+- Rust 2024 (toolchain in `rust-toolchain.toml`), **Bevy 0.20** (headless rooms/turns)
 - Axum HTTP + WebSocket
 - Static UI in `web/` (`app.js`, `scoring.js`)
 
