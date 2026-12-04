@@ -1,5 +1,11 @@
 # Bones
 
+[![CI](https://github.com/jasonslay/bones/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jasonslay/bones/actions/workflows/ci.yml)
+[![Build and push to GHCR](https://github.com/jasonslay/bones/actions/workflows/docker-publish.yml/badge.svg?branch=main)](https://github.com/jasonslay/bones/actions/workflows/docker-publish.yml)
+[![MIT license](https://img.shields.io/github/license/jasonslay/bones)](LICENSE)
+[![Rust 1.100.1](https://img.shields.io/badge/rust-1.100.1-orange?logo=rust)](rust-toolchain.toml)
+[![production](https://img.shields.io/website?url=https%3A%2F%2Fbones.jtslay.com&label=bones.jtslay.com)](https://bones.jtslay.com)
+
 A multiplayer web dice table for **Bones** (5 dice) and **Farkle** (6 dice). Create a room, pick a game and board threshold, copy the invite link (`/g/ABC12`), and roll.
 
 ## Run
