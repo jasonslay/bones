@@ -25,3 +25,10 @@ jobs:
 
       - name: Clippy
         run: cargo clippy -- -D warnings
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Scoring fixtures (JS)
+        run: node scripts/check-scoring-fixtures.mjs

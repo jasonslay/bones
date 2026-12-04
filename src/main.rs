@@ -3,6 +3,8 @@ mod plugin;
 mod protocol;
 mod report;
 mod scoring;
+#[cfg(test)]
+mod scoring_fixtures;
 mod server;
 mod store;
 

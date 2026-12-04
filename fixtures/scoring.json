@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "cases": [
+    { "id": "bones_single_one", "op": "score_dice", "mode": "bones", "dice": [1], "want": { "points": 100, "auto_win": false } },
+    { "id": "bones_single_five", "op": "score_dice", "mode": "bones", "dice": [5], "want": { "points": 50, "auto_win": false } },
+    { "id": "bones_one_and_five", "op": "score_dice", "mode": "bones", "dice": [1, 5], "want": { "points": 150, "auto_win": false } },
+    { "id": "bones_dead_two", "op": "score_dice", "mode": "bones", "dice": [2], "want": null },
+
+    { "id": "bones_three_ones", "op": "score_dice", "mode": "bones", "dice": [1, 1, 1], "want": { "points": 1000, "auto_win": false } },
+    { "id": "bones_four_ones", "op": "score_dice", "mode": "bones", "dice": [1, 1, 1, 1], "want": { "points": 2000, "auto_win": false } },
+    { "id": "bones_three_twos", "op": "score_dice", "mode": "bones", "dice": [2, 2, 2], "want": { "points": 200, "auto_win": false } },
+    { "id": "bones_four_threes", "op": "score_dice", "mode": "bones", "dice": [3, 3, 3, 3], "want": { "points": 600, "auto_win": false } },
+
+    { "id": "bones_five_of_a_kind_win", "op": "score_dice", "mode": "bones", "dice": [1, 1, 1, 1, 1], "want": { "points": 0, "auto_win": true } },
+    { "id": "bones_five_sixes_win", "op": "score_dice", "mode": "bones", "dice": [6, 6, 6, 6, 6], "want": { "points": 0, "auto_win": true } },
+
+    { "id": "farkle_three_pairs", "op": "score_dice", "mode": "farkle", "dice": [2, 2, 3, 3, 4, 4], "want": { "points": 1500, "auto_win": false } },
+    { "id": "farkle_straight", "op": "score_dice", "mode": "farkle", "dice": [1, 2, 3, 4, 5, 6], "want": { "points": 1500, "auto_win": false } },
+    { "id": "farkle_two_triplets", "op": "score_dice", "mode": "farkle", "dice": [2, 2, 2, 5, 5, 5], "want": { "points": 2500, "auto_win": false } },
+    { "id": "farkle_six_of_a_kind_win", "op": "score_dice", "mode": "farkle", "dice": [2, 2, 2, 2, 2, 2], "want": { "points": 0, "auto_win": true } },
+    { "id": "bones_no_three_pairs", "op": "score_dice", "mode": "bones", "dice": [2, 2, 3, 3, 4], "want": null },
+
+    { "id": "held_triple_sixes", "op": "score_held", "mode": "bones", "dice": [6, 6, 6, 2, 3], "selected": [0, 1, 2], "want": { "points": 600, "auto_win": false, "used": [0, 1, 2] } },
+    { "id": "held_triple_sixes_ignores_dead", "op": "score_held", "mode": "bones", "dice": [6, 6, 6, 2, 3], "selected": [0, 1, 2, 3], "want": { "points": 600, "auto_win": false, "used": [0, 1, 2] } },
+    { "id": "held_lone_one_with_dead_six", "op": "score_held", "mode": "bones", "dice": [1, 6, 2], "selected": [0, 1], "want": { "points": 100, "auto_win": false, "used": [0] } },
+    { "id": "held_three_ones", "op": "score_held", "mode": "bones", "dice": [1, 1, 1, 6], "selected": [0, 1, 2], "want": { "points": 1000, "auto_win": false, "used": [0, 1, 2] } },
+    { "id": "held_pair_sixes_none", "op": "score_held", "mode": "bones", "dice": [6, 6, 2, 3, 4], "selected": [0, 1], "want": null },
+    { "id": "held_farkle_three_pairs_all", "op": "score_held", "mode": "farkle", "dice": [2, 2, 3, 3, 4, 4], "selected": [0, 1, 2, 3, 4, 5], "want": { "points": 1500, "auto_win": false, "used": [0, 1, 2, 3, 4, 5] } },
+
+    { "id": "keep_one", "op": "can_keep_die", "mode": "bones", "dice": [1, 6, 6, 6, 2], "index": 0, "keep": true },
+    { "id": "keep_triple_six", "op": "can_keep_die", "mode": "bones", "dice": [1, 6, 6, 6, 2], "index": 1, "keep": true },
+    { "id": "keep_dead_two", "op": "can_keep_die", "mode": "bones", "dice": [1, 6, 6, 6, 2], "index": 4, "keep": false },
+    { "id": "keep_five", "op": "can_keep_die", "mode": "bones", "dice": [5, 2, 3, 4, 6], "index": 0, "keep": true },
+    { "id": "keep_farkle_straight_any", "op": "can_keep_die", "mode": "farkle", "dice": [1, 2, 3, 4, 5, 6], "index": 3, "keep": true }
+  ]
+}

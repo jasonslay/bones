@@ -12,6 +12,8 @@ Binds to `0.0.0.0:8080` by default (`BONES_ADDR` to override). Open that host fr
 
 Set `VALKEY_URL` (e.g. `redis://127.0.0.1:6379/`) so room state is shared across processes; without it, rooms live in memory on that instance only. Production uses Valkey 8 in the `bones` namespace (`valkey/valkey:8-alpine`).
 
+Scoring rules in `src/scoring.rs` and `web/scoring.js` are kept in sync via `fixtures/scoring.json` (`cargo test scoring_fixtures_match_rust`, `node scripts/check-scoring-fixtures.mjs`).
+
 Invite links always include the room code, e.g. `http://10.1.20.28:8080/g/ABC12`.
 
 Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish to `ghcr.io/jasonslay/bones`; CI pins the short SHA tag in [jts-pi-cluster](https://github.com/jasonslay/jts-pi-cluster) so Argo CD rolls out on each main build.
