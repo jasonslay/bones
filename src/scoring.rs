@@ -75,8 +75,8 @@ fn kind_points(face: u8, count: u8) -> u32 {
 
 fn score_n_of_a_kind(mode: GameMode, counts: &[u8; 7]) -> Option<ScoreOutcome> {
     let auto_win_at = mode.dice_count() as u8;
-    for face in 1..=6 {
-        if counts[face] == auto_win_at {
+    for (_, &count) in counts.iter().enumerate().skip(1) {
+        if count == auto_win_at {
             return Some(ScoreOutcome {
                 points: 0,
                 auto_win: true,
@@ -85,8 +85,8 @@ fn score_n_of_a_kind(mode: GameMode, counts: &[u8; 7]) -> Option<ScoreOutcome> {
     }
 
     let mut points = 0u32;
-    for face in 1..=6 {
-        let mut c = counts[face];
+    for (face, &count) in counts.iter().enumerate().skip(1) {
+        let mut c = count;
         if c == 0 {
             continue;
         }
@@ -122,11 +122,10 @@ pub fn score_dice(mode: GameMode, dice: &[u8]) -> Option<ScoreOutcome> {
         return None;
     }
     let counts = face_counts(dice)?;
-    if mode == GameMode::Farkle {
-        if let Some(special) = farkle_special(&counts, dice.len()) {
+    if mode == GameMode::Farkle
+        && let Some(special) = farkle_special(&counts, dice.len()) {
             return Some(special);
         }
-    }
     score_n_of_a_kind(mode, &counts)
 }
 
@@ -164,31 +163,30 @@ pub fn score_held(mode: GameMode, dice: &[u8], selected: &[usize]) -> Option<Hel
         used_all.extend(by_face[face].iter().copied());
     }
 
-    if mode == GameMode::Farkle {
-        if let Some(special) = farkle_special(&counts, selected.len()) {
+    if mode == GameMode::Farkle
+        && let Some(special) = farkle_special(&counts, selected.len()) {
             return Some(HeldScore {
                 points: special.points,
                 auto_win: false,
                 used: used_all,
             });
         }
-    }
 
     let auto_win_at = mode.dice_count();
-    for face in 1..=6 {
-        if by_face[face].len() == auto_win_at {
+    for (_, idxs) in by_face.iter().enumerate().skip(1) {
+        if idxs.len() == auto_win_at {
             return Some(HeldScore {
                 points: 0,
                 auto_win: true,
-                used: by_face[face].clone(),
+                used: idxs.clone(),
             });
         }
     }
 
     let mut points = 0u32;
     let mut used = Vec::new();
-    for face in 1..=6 {
-        let idxs = &by_face[face];
+    for (face, idxs) in by_face.iter().enumerate().skip(1) {
+        let idxs = idxs.as_slice();
         let mut c = idxs.len();
         if c == 0 {
             continue;

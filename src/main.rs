@@ -66,7 +66,11 @@ fn main() {
         match store.scan_all() {
             Ok(rooms) => {
                 if let Ok(mut q) = channels.remote_events.lock() {
-                    q.extend(rooms.into_iter().map(|room| StoreEvent::Upsert { room }));
+                    q.extend(
+                        rooms
+                            .into_iter()
+                            .map(|room| StoreEvent::Upsert { room: Box::new(room) }),
+                    );
                 }
             }
             Err(err) => tracing::warn!("valkey hydrate failed: {err}"),

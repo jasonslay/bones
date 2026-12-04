@@ -113,7 +113,7 @@ pub enum ServerMessage {
         player_id: Uuid,
         invite_path: String,
     },
-    State(GameView),
+    State(Box<GameView>),
     Ping,
 }
 
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn state_wire_flattens_game_view() {
-        let json = serde_json::to_value(ServerMessage::State(sample_view())).unwrap();
+        let json = serde_json::to_value(ServerMessage::State(Box::new(sample_view()))).unwrap();
         assert_eq!(json["type"], "state");
         assert_eq!(json["code"], "ABC12");
         assert_eq!(json["phase"], "playing");
