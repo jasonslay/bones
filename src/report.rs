@@ -86,6 +86,8 @@ pub struct ReportSnapshot {
     #[serde(default)]
     pub bust: bool,
     #[serde(default)]
+    pub mulligan: bool,
+    #[serde(default)]
     pub steal_available: bool,
     #[serde(default)]
     pub you_can_act: bool,
@@ -258,6 +260,9 @@ fn format_snapshot(snap: &ReportSnapshot) -> String {
     }
     if snap.bust {
         table.push("bust".into());
+    }
+    if snap.mulligan {
+        table.push("mulligan".into());
     }
     if snap.awaiting_keep {
         table.push("keep".into());

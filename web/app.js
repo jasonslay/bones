@@ -392,6 +392,7 @@ function onServer(msg) {
         }
       }
       rememberReportEvent(msg);
+      maybeAnnounceMulligan(msg);
       state.lastReportSnapshot = snapshotFromGame(msg);
       state.game = msg;
       state.reconnecting = false;
@@ -459,6 +460,8 @@ function snapshotFromGame(g) {
     turn_points: Number(g.turn_points) || 0,
     awaiting_keep: !!g.awaiting_keep,
     bust: !!g.bust,
+    mulligan: !!g.mulligan,
+    mulligan_dice: Array.isArray(g.mulligan_dice) ? g.mulligan_dice : [],
     steal_available: !!g.steal_available,
     you_can_act: !!g.you_can_act,
     pending_bank: g.pending_bank
@@ -579,6 +582,7 @@ function rulesForGame(g) {
   const idle = idleForfeitRule(g.idle_timeout_secs);
   const limit = formatScore(winScore(g));
   const sharedTail = [
+    "Not on the board yet? A blank opening roll gets one automatic mulligan re-roll that turn",
     `First to <strong>exactly ${limit}</strong> wins`,
     `On the board? You can always steal leftover dice — even if it would go over ${limit} (roll a scoring die to bust and burn the points; otherwise they keep the bank)`,
     idle,
@@ -1032,44 +1036,91 @@ function syncDieAppearance(g) {
   });
 }
 
+function mulliganFlashKey(g) {
+  if (!g?.mulligan) return "";
+  const discarded = (g.mulligan_dice || []).join(",");
+  const kept = (g.dice || []).join(",");
+  if (!discarded) return "";
+  return `${g.code || ""}:${discarded}>${kept}`;
+}
+
+function maybeAnnounceMulligan(g) {
+  const key = mulliganFlashKey(g);
+  if (!key || state._mulliganKey === key) return;
+  state._mulliganKey = key;
+  const msg = String(g.message || "");
+  toast(msg.includes("Still nothing") ? "Mulligan! Still nothing" : "Mulligan! Re-rolling");
+  state._mulliganFlashUntil = Date.now() + 900;
+}
+
 function renderDice(g) {
   const root = $("dice");
-  const facesKey = (g.dice || []).join(",");
+  const flashKey = mulliganFlashKey(g);
+  const flashing =
+    flashKey &&
+    state._mulliganKey === flashKey &&
+    Date.now() < (state._mulliganFlashUntil || 0) &&
+    Array.isArray(g.mulligan_dice) &&
+    g.mulligan_dice.length > 0;
+  const faces = flashing ? g.mulligan_dice : g.dice || [];
+  const facesKey = flashing ? `mulligan:${faces.join(",")}` : faces.join(",");
   const facesChanged = state._renderedFaces !== facesKey;
 
   if (facesChanged) {
     const hadDice = state._renderedFaces != null && state._renderedFaces !== "";
     const land = hadDice || (state._renderedFaces != null && facesKey !== "");
     root.replaceChildren();
-    g.dice.forEach((face, i) => {
+    faces.forEach((face, i) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "die" + (land && facesKey ? " land" : "");
+      btn.className =
+        "die" +
+        (land && facesKey ? " land" : "") +
+        (flashing ? " mulligan" : "");
       btn.dataset.face = String(face);
-      btn.setAttribute("aria-label", `Die showing ${face}`);
+      btn.setAttribute(
+        "aria-label",
+        flashing ? `Mulligan die showing ${face}` : `Die showing ${face}`
+      );
       const faceEl = document.createElement("span");
       faceEl.className = "die-face";
       faceEl.appendChild(dieFaceSvg(face));
       btn.appendChild(faceEl);
-      btn.addEventListener("click", () => {
-        if (state.selected.has(i)) {
-          state.selected.delete(i);
-        } else {
-          if (btn.disabled) return;
-          if (!canKeepDie(g.dice, i, gameMode(g))) return;
-          state.selected.add(i);
-        }
-        syncDieAppearance(state.game);
-        renderActions(state.game);
-        updateTurnScore(state.game);
-        send({
-          type: "select",
-          indices: [...state.selected].sort((a, b) => a - b),
+      if (!flashing) {
+        btn.addEventListener("click", () => {
+          if (state.selected.has(i)) {
+            state.selected.delete(i);
+          } else {
+            if (btn.disabled) return;
+            if (!canKeepDie(g.dice, i, gameMode(g))) return;
+            state.selected.add(i);
+          }
+          syncDieAppearance(state.game);
+          renderActions(state.game);
+          updateTurnScore(state.game);
+          send({
+            type: "select",
+            indices: [...state.selected].sort((a, b) => a - b),
+          });
         });
-      });
+      }
       root.appendChild(btn);
     });
     state._renderedFaces = facesKey;
+    if (flashing) {
+      clearTimeout(state._mulliganTimer);
+      state._mulliganTimer = setTimeout(() => {
+        if (state.game) renderDice(state.game);
+      }, Math.max(0, (state._mulliganFlashUntil || 0) - Date.now()));
+    }
+  }
+
+  if (flashing) {
+    [...root.children].forEach((btn) => {
+      btn.classList.add("mulligan", "dead");
+      btn.disabled = true;
+    });
+    return;
   }
 
   syncDieAppearance(g);

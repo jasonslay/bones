@@ -27,4 +27,5 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 - A full set wins instantly: Bones five of a kind, Farkle six of a kind.
 - Farkle extras: three pairs = 1500, straight 1–6 = 1500, two triplets = 2500.
 - Host sets the game limit (default **10,000**, at least 2× the on-the-board minimum). First to that score **exactly** wins.
+- **Mulligan:** If you are not yet on the board and your turn’s opening roll scores nothing, the server automatically re-rolls that hand once. A second blank busts. Players already on the board never get a mulligan, and it does not apply to mid-turn remaining-dice rolls or hot-dice full re-rolls.
 - Once on the board, you may always steal leftover dice from the player before you — even if that would go over the limit. An overshooting steal still rolls: a scoring die busts you and burns the bank (so you can block a win); a bust returns the points to the previous player.
