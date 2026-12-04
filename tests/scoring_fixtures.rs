@@ -1,7 +1,7 @@
 //! Golden vectors shared with the browser (`fixtures/scoring.json`).
 
-use crate::protocol::GameMode;
-use crate::scoring::{can_keep_die, score_dice, score_held};
+use bones::protocol::GameMode;
+use bones::scoring::{can_keep_die, score_dice, score_held};
 use serde::Deserialize;
 use std::path::PathBuf;
 
