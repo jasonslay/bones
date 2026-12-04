@@ -1,5 +1,8 @@
 //! Dice scoring for Bones (5 dice) and Farkle (6 dice).
 //!
+//! Browser hints live in `web/scoring.js` and must stay aligned; both are checked
+//! against `fixtures/scoring.json` in CI.
+//!
 //! Shared:
 //! - 1 → 100, 5 → 50
 //! - three 1s → 1000; other three of a kind → face × 100

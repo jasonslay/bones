@@ -165,7 +165,7 @@ async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
 
 fn asset_ver(web_dir: &Path) -> String {
     let mut max = 0u64;
-    for name in ["app.js", "styles.css", "index.html", "qr.js"] {
+    for name in ["app.js", "scoring.js", "styles.css", "index.html", "qr.js"] {
         if let Ok(meta) = std::fs::metadata(web_dir.join(name))
             && let Ok(modified) = meta.modified()
                 && let Ok(dur) = modified.duration_since(UNIX_EPOCH) {
@@ -192,7 +192,8 @@ async fn index_page(State(state): State<AppState>) -> impl IntoResponse {
             &format!("href=\"/styles.css?v={ver}\""),
         )
         .replace("src=\"/app.js\"", &format!("src=\"/app.js?v={ver}\""))
-        .replace("/qr.js?v=0", &format!("/qr.js?v={ver}"));
+        .replace("/qr.js?v=0", &format!("/qr.js?v={ver}"))
+        .replace("/scoring.js?v=0", &format!("/scoring.js?v={ver}"));
     let mut headers = HeaderMap::new();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     (headers, Html(page))

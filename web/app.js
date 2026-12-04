@@ -1,3 +1,5 @@
+import { canKeepDie, ofAKindWinLabel, scoreHeld } from "/scoring.js?v=0";
+
 const PIP_XY = {
   1: [[50, 50]],
   2: [[28, 28], [72, 72]],
@@ -384,7 +386,10 @@ function onServer(msg) {
       state.boundCode = code;
       {
         const facesKey = (msg.dice || []).join(",");
-        const kept = (msg.selected || []).filter((i) => canKeepDie(msg.dice || [], i));
+        const syncMode = msg.mode === "farkle" ? "farkle" : "bones";
+        const kept = (msg.selected || []).filter((i) =>
+          canKeepDie(syncMode, msg.dice || [], i),
+        );
         const facesChanged = state._facesKey !== facesKey;
         state._facesKey = facesKey;
         if (facesChanged || !isPickingKeep(msg)) {
@@ -858,95 +863,6 @@ function gameMode(g = state.game) {
   return g?.mode === "farkle" ? "farkle" : "bones";
 }
 
-function faceCounts(faces) {
-  const counts = [0, 0, 0, 0, 0, 0, 0];
-  for (const face of faces) {
-    if (face >= 1 && face <= 6) counts[face] += 1;
-  }
-  return counts;
-}
-
-function isStraight(counts) {
-  for (let face = 1; face <= 6; face++) {
-    if (counts[face] !== 1) return false;
-  }
-  return true;
-}
-
-function isThreePairs(counts) {
-  let pairs = 0;
-  for (let face = 1; face <= 6; face++) {
-    if (counts[face] === 2) pairs += 1;
-    else if (counts[face] !== 0) return false;
-  }
-  return pairs === 3;
-}
-
-function isTwoTriplets(counts) {
-  let trips = 0;
-  for (let face = 1; face <= 6; face++) {
-    if (counts[face] === 3) trips += 1;
-    else if (counts[face] !== 0) return false;
-  }
-  return trips === 2;
-}
-
-function farkleSpecial(counts, len) {
-  if (len !== 6) return null;
-  if (isStraight(counts) || isThreePairs(counts)) return { points: 1500, autoWin: false };
-  if (isTwoTriplets(counts)) return { points: 2500, autoWin: false };
-  return null;
-}
-
-function threeOfAKindValue(face) {
-  return face === 1 ? 1000 : face * 100;
-}
-
-function kindPoints(face, count) {
-  const n = Math.min(count, 6);
-  if (n < 3) return 0;
-  return threeOfAKindValue(face) * (n - 2);
-}
-
-function diceCountForMode(mode = gameMode()) {
-  return mode === "farkle" ? 6 : 5;
-}
-
-function ofAKindWinLabel(mode = gameMode()) {
-  return mode === "farkle" ? "six of a kind" : "five of a kind";
-}
-
-function scoreHeld(faces, mode = gameMode()) {
-  const counts = faceCounts(faces);
-  if (mode === "farkle") {
-    const special = farkleSpecial(counts, faces.length);
-    if (special) return special;
-  }
-  const autoWinAt = diceCountForMode(mode);
-  for (let face = 1; face <= 6; face++) {
-    if (counts[face] === autoWinAt) {
-      return { points: 0, autoWin: true };
-    }
-  }
-  let points = 0;
-  for (let face = 1; face <= 6; face++) {
-    let c = counts[face];
-    if (!c) continue;
-    if (c >= 3) {
-      const taken = Math.min(c, 6);
-      points += kindPoints(face, taken);
-      c -= taken;
-    }
-    if (face === 1) points += c * 100;
-    else if (face === 5) points += c * 50;
-  }
-  return { points, autoWin: false };
-}
-
-function heldFaces(g) {
-  return [...state.selected].map((i) => g.dice[i]).filter((f) => f >= 1 && f <= 6);
-}
-
 function formatScore(n) {
   return Number(n).toLocaleString("en-US");
 }
@@ -974,13 +890,14 @@ function updateTurnScore(g) {
   tp.classList.remove("hidden");
   let shown = g.turn_points;
   if (g.awaiting_keep && !g.bust) {
-    const held = scoreHeld(heldFaces(g), gameMode(g));
-    if (held.autoWin) {
-      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · ${ofAKindWinLabel(gameMode(g))} wins`;
+    const mode = gameMode(g);
+    const held = scoreHeld(mode, g.dice || [], [...state.selected]);
+    if (held?.autoWin) {
+      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · ${ofAKindWinLabel(mode)} wins`;
       return;
     }
-    shown += held.points;
-    if (held.points > 0 && !selectionPlayable(g, held)) {
+    shown += held?.points ?? 0;
+    if (held && held.points > 0 && !selectionPlayable(g, held)) {
       tp.innerHTML = `Turn: <strong>${formatScore(shown)}</strong> · over ${formatScore(winScore(g))} — unselect`;
       return;
     }
@@ -1007,19 +924,8 @@ function isPickingKeep(g) {
 
 function selectedSet(g) {
   if (isPickingKeep(g)) return state.selected;
-  return new Set((g.selected || []).filter((i) => canKeepDie(g.dice || [], i, gameMode(g))));
-}
-
-function canKeepDie(dice, index, mode = gameMode()) {
-  const face = dice[index];
-  if (face === 1 || face === 5) return true;
-  if (face < 2 || face > 6) return false;
-  if (dice.filter((f) => f === face).length >= 3) return true;
-  if (mode === "farkle") {
-    const counts = faceCounts(dice);
-    return !!farkleSpecial(counts, dice.length);
-  }
-  return false;
+  const mode = gameMode(g);
+  return new Set((g.selected || []).filter((i) => canKeepDie(mode, g.dice || [], i)));
 }
 
 function syncDieAppearance(g) {
@@ -1028,7 +934,7 @@ function syncDieAppearance(g) {
   const mode = gameMode(g);
   const root = $("dice");
   [...root.children].forEach((btn, i) => {
-    const keepable = canKeepDie(g.dice, i, mode);
+    const keepable = canKeepDie(mode, g.dice, i);
     btn.classList.toggle("selected", selected.has(i) && keepable);
     btn.classList.toggle("bust", !!g.bust);
     btn.classList.toggle("dead", !!g.bust || (!keepable && !selected.has(i)));
@@ -1092,7 +998,7 @@ function renderDice(g) {
             state.selected.delete(i);
           } else {
             if (btn.disabled) return;
-            if (!canKeepDie(g.dice, i, gameMode(g))) return;
+            if (!canKeepDie(gameMode(g), g.dice, i)) return;
             state.selected.add(i);
           }
           syncDieAppearance(state.game);
@@ -1218,8 +1124,9 @@ function actionSpecs(g) {
   } else if (!g.you_can_act) {
     note("wait-turn", "Waiting for your turn…");
   } else if (g.awaiting_keep) {
-    const held = scoreHeld(heldFaces(g), gameMode(g));
-    const canScore = selectionPlayable(g, held);
+    const mode = gameMode(g);
+    const held = scoreHeld(mode, g.dice || [], [...state.selected]);
+    const canScore = held && selectionPlayable(g, held);
     btn("roll", "Roll", "roll", { disabled: !canScore });
     btn("bank", "Bank", "bank", { className: "ghost", disabled: !canScore });
   } else {
