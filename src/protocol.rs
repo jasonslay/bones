@@ -136,6 +136,12 @@ pub struct GameView {
     pub turn_points: u32,
     pub awaiting_keep: bool,
     pub bust: bool,
+    /// True when this state follows an off-board opening mulligan re-roll.
+    #[serde(default)]
+    pub mulligan: bool,
+    /// Blank opening faces that were discarded by the mulligan (for a brief UI flash).
+    #[serde(default)]
+    pub mulligan_dice: Vec<u8>,
     pub pending_bank: Option<PendingBankView>,
     pub steal_available: bool,
     pub you_can_act: bool,
@@ -209,6 +215,8 @@ mod tests {
             turn_points: 100,
             awaiting_keep: true,
             bust: false,
+            mulligan: false,
+            mulligan_dice: Vec::new(),
             pending_bank: None,
             steal_available: false,
             you_can_act: true,

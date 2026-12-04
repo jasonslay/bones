@@ -5,9 +5,15 @@ use crate::scoring::{can_keep_die, has_any_score, has_playable_keep, score_dice,
 use bevy::prelude::*;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
+
+thread_local! {
+    /// Test seam: queued hands consumed by `roll_n` before falling back to RNG.
+    static FORCED_ROLLS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+}
 
 #[derive(Resource, Default)]
 pub struct GameRooms {
@@ -37,6 +43,12 @@ pub struct Room {
     pub steal_leftover: usize,
     /// Last roll scored nothing; keep those dice on the table until the next roll.
     pub bust_showing: bool,
+    /// Off-board opening blank already used this turn's one mulligan.
+    #[serde(default)]
+    pub mulligan_used: bool,
+    /// Faces from the blank opening roll that triggered a mulligan (UI flash).
+    #[serde(default)]
+    pub mulligan_discarded: Option<Vec<u8>>,
     pub pending_bank: Option<PendingBank>,
     pub winner_id: Option<Uuid>,
     pub status_message: String,
@@ -80,8 +92,42 @@ pub fn generate_code() -> String {
 }
 
 fn roll_n(n: usize) -> Vec<u8> {
+    let forced = FORCED_ROLLS.with(|q| {
+        let mut q = q.borrow_mut();
+        if q.is_empty() {
+            None
+        } else {
+            Some(q.remove(0))
+        }
+    });
+    if let Some(dice) = forced {
+        assert_eq!(
+            dice.len(),
+            n,
+            "forced roll has {} dice, expected {n}",
+            dice.len()
+        );
+        return dice;
+    }
     let mut rng = rand::rng();
     (0..n).map(|_| rng.random_range(1..=6)).collect()
+}
+
+#[cfg(test)]
+fn with_forced_rolls<T>(rolls: Vec<Vec<u8>>, f: impl FnOnce() -> T) -> T {
+    struct ClearOnDrop;
+    impl Drop for ClearOnDrop {
+        fn drop(&mut self) {
+            FORCED_ROLLS.with(|q| q.borrow_mut().clear());
+        }
+    }
+    FORCED_ROLLS.with(|q| {
+        let mut q = q.borrow_mut();
+        q.clear();
+        q.extend(rolls);
+    });
+    let _clear = ClearOnDrop;
+    f()
 }
 
 pub fn now_ms() -> u64 {
@@ -152,6 +198,8 @@ impl Room {
             awaiting_keep: false,
             steal_leftover: 0,
             bust_showing: false,
+            mulligan_used: false,
+            mulligan_discarded: None,
             pending_bank: None,
             winner_id: None,
             status_message: "Waiting for players… share the invite link.".into(),
@@ -349,6 +397,8 @@ impl Room {
             turn_points: self.turn_points,
             awaiting_keep: self.awaiting_keep,
             bust: self.bust_showing,
+            mulligan: self.mulligan_discarded.is_some(),
+            mulligan_dice: self.mulligan_discarded.clone().unwrap_or_default(),
             pending_bank: self.pending_bank.as_ref().map(|p| PendingBankView {
                 player_id: p.player_id,
                 points: p.points,
@@ -443,12 +493,16 @@ impl Room {
         self.awaiting_keep = false;
         self.steal_leftover = 0;
         self.bust_showing = false;
+        self.mulligan_used = false;
+        self.mulligan_discarded = None;
     }
 
     fn begin_next_turn(&mut self, keep_dice: bool) {
         self.pending_bank = None;
         self.phase = GamePhase::Playing;
         self.turn_index = self.next_player_index();
+        self.mulligan_used = false;
+        self.mulligan_discarded = None;
         if keep_dice {
             self.selected.clear();
             self.turn_points = 0;
@@ -464,6 +518,48 @@ impl Room {
             }
         }
         self.set_action_deadline();
+    }
+
+    /// Opening roll of the turn for an off-board player who has not used their mulligan.
+    ///
+    /// Hot-dice re-rolls clear `dice` and roll a full set again, but they leave
+    /// `turn_points > 0`, so they are not eligible — only the turn's first roll is.
+    fn can_mulligan(&self) -> bool {
+        let Some(cur) = self.current_player() else {
+            return false;
+        };
+        !cur.on_board
+            && !self.mulligan_used
+            && self.turn_points == 0
+            && self.dice.len() == self.dice_count()
+    }
+
+    fn apply_mulligan(&mut self, player_id: Uuid) -> Result<(), String> {
+        let name = self
+            .current_player()
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let discarded = self.dice.clone();
+        self.mulligan_used = true;
+        self.dice = roll_n(self.dice_count());
+        self.selected.clear();
+        self.awaiting_keep = true;
+        self.bust_showing = false;
+        self.resolve_rolled_dice(player_id, None)?;
+        if self.bust_showing {
+            self.status_message = format!("Mulligan! Still nothing — {name} busted.");
+        } else if self.winner_id.is_some() {
+            self.mulligan_discarded = Some(discarded);
+            if !self.status_message.starts_with("Mulligan!") {
+                self.status_message = format!("Mulligan! {}", self.status_message);
+            }
+        } else {
+            self.mulligan_discarded = Some(discarded);
+            self.status_message =
+                "Mulligan! Re-rolled a blank opening hand. Select scoring dice, then roll again or bank"
+                    .into();
+        }
+        Ok(())
     }
 
     fn next_can_steal(&self) -> bool {
@@ -512,6 +608,7 @@ impl Room {
         let mode = self.mode;
         unique.retain(|&i| can_keep_die(mode, &self.dice, i));
         self.selected = unique;
+        self.mulligan_discarded = None;
         Ok(())
     }
 
@@ -534,6 +631,7 @@ impl Room {
             return Err("No dice left to roll".into());
         }
 
+        self.mulligan_discarded = None;
         self.dice = roll_n(count);
         self.selected.clear();
         self.awaiting_keep = true;
@@ -595,6 +693,9 @@ impl Room {
         };
 
         if !has_any_score(self.mode, &self.dice) {
+            if steal_from.is_none() && self.can_mulligan() {
+                return self.apply_mulligan(player_id);
+            }
             bust(self, false);
             return Ok(());
         }
@@ -698,6 +799,7 @@ impl Room {
         self.turn_points += outcome.points;
         self.selected = outcome.used;
         self.awaiting_keep = false;
+        self.mulligan_discarded = None;
         self.steal_leftover = self.dice.len().saturating_sub(self.selected.len());
 
         if self.selected.len() == self.dice.len() {
@@ -1737,6 +1839,139 @@ mod tests {
         assert!(!room.players[1].connected);
         assert_ne!(room.players[1].id, old_id);
         assert_eq!(room.phase, GamePhase::Playing);
+    }
+
+    #[test]
+    fn mulligan_rerolls_blank_opening_for_unboarded_player() {
+        let mut room = room_with_two();
+        let id = room.players[0].id;
+        assert!(!room.players[0].on_board);
+        with_forced_rolls(
+            vec![vec![2, 3, 4, 6, 6], vec![1, 2, 3, 4, 6]],
+            || {
+                room.roll(id, vec![]).unwrap();
+            },
+        );
+        assert!(!room.bust_showing);
+        assert!(room.awaiting_keep);
+        assert_eq!(room.dice, vec![1, 2, 3, 4, 6]);
+        assert!(room.mulligan_used);
+        assert_eq!(room.mulligan_discarded.as_deref(), Some(&[2, 3, 4, 6, 6][..]));
+        assert!(room.status_message.contains("Mulligan"));
+        let view = room.view_for(id);
+        assert!(view.mulligan);
+        assert_eq!(view.mulligan_dice, vec![2, 3, 4, 6, 6]);
+        assert_eq!(room.current_player().unwrap().id, id);
+    }
+
+    #[test]
+    fn mulligan_second_blank_busts() {
+        let mut room = room_with_two();
+        let a = room.players[0].id;
+        let b = room.players[1].id;
+        with_forced_rolls(
+            vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]],
+            || {
+                room.roll(a, vec![]).unwrap();
+            },
+        );
+        assert!(room.bust_showing);
+        assert_eq!(room.dice, vec![2, 2, 3, 4, 6]);
+        assert!(!room.mulligan_used);
+        assert!(room.mulligan_discarded.is_none());
+        assert!(room.status_message.contains("Mulligan"));
+        assert!(room.status_message.contains("busted"));
+        assert_eq!(room.current_player().unwrap().id, b);
+    }
+
+    #[test]
+    fn boarded_player_gets_no_mulligan() {
+        let mut room = room_with_two();
+        let id = room.players[0].id;
+        room.players[0].on_board = true;
+        room.players[0].score = 1_000;
+        with_forced_rolls(vec![vec![2, 3, 4, 6, 6]], || {
+            room.roll(id, vec![]).unwrap();
+        });
+        assert!(room.bust_showing);
+        assert!(!room.status_message.contains("Mulligan"));
+        assert_eq!(room.status_message, format!("{} busted.", room.players[0].name));
+        assert_eq!(room.current_player().unwrap().id, room.players[1].id);
+    }
+
+    #[test]
+    fn no_mulligan_mid_turn_on_remaining_dice() {
+        let mut room = room_with_two();
+        let id = room.players[0].id;
+        with_forced_rolls(
+            vec![vec![1, 2, 3, 4, 6], vec![2, 3, 4, 6]],
+            || {
+                room.roll(id, vec![]).unwrap();
+                assert!(room.awaiting_keep);
+                assert!(!room.mulligan_used);
+                room.keep(id, vec![0]).unwrap();
+                assert_eq!(room.turn_points, 100);
+                assert_eq!(room.dice_to_roll(), 4);
+                room.roll(id, vec![]).unwrap();
+            },
+        );
+        assert!(room.bust_showing);
+        assert!(!room.status_message.contains("Mulligan"));
+        assert_eq!(room.current_player().unwrap().id, room.players[1].id);
+    }
+
+    #[test]
+    fn no_mulligan_on_hot_dice_full_reroll() {
+        let mut room = room_with_two();
+        let id = room.players[0].id;
+        assert!(!room.players[0].on_board);
+        with_forced_rolls(
+            vec![vec![1, 1, 1, 5, 5], vec![2, 3, 4, 6, 6]],
+            || {
+                room.roll(id, vec![]).unwrap();
+                room.keep(id, vec![0, 1, 2, 3, 4]).unwrap();
+                assert!(room.dice.is_empty());
+                assert!(room.turn_points > 0);
+                assert!(room.status_message.contains("Hot dice"));
+                room.roll(id, vec![]).unwrap();
+            },
+        );
+        assert!(room.bust_showing);
+        assert!(!room.status_message.contains("Mulligan"));
+        assert_eq!(room.current_player().unwrap().id, room.players[1].id);
+    }
+
+    #[test]
+    fn mulligan_resets_each_turn() {
+        let mut room = room_with_two();
+        let a = room.players[0].id;
+        let b = room.players[1].id;
+
+        with_forced_rolls(
+            vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]],
+            || room.roll(a, vec![]).unwrap(),
+        );
+        assert!(room.bust_showing);
+        assert_eq!(room.current_player().unwrap().id, b);
+        assert!(!room.mulligan_used);
+
+        with_forced_rolls(
+            vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]],
+            || room.roll(b, vec![]).unwrap(),
+        );
+        assert!(room.bust_showing);
+        assert_eq!(room.current_player().unwrap().id, a);
+        assert!(!room.mulligan_used);
+
+        with_forced_rolls(
+            vec![vec![2, 3, 4, 6, 6], vec![1, 2, 3, 4, 6]],
+            || room.roll(a, vec![]).unwrap(),
+        );
+        assert!(room.awaiting_keep);
+        assert!(room.mulligan_used);
+        assert!(room.status_message.contains("Mulligan"));
+        assert_eq!(room.dice, vec![1, 2, 3, 4, 6]);
+        assert_eq!(room.current_player().unwrap().id, a);
     }
 
     /// Chi-square goodness-of-fit of `roll_n` against a fair d6.

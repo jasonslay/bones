@@ -811,6 +811,12 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   filter: saturate(0.35);
 }
 
+.die.mulligan .die-face {
+  opacity: 0.55;
+  filter: saturate(0.45);
+  box-shadow: 0 0 0 2px rgba(212, 168, 75, 0.35);
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;
