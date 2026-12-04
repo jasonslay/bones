@@ -58,22 +58,7 @@ pub async fn serve(channels: NetChannels, web_dir: PathBuf, addr: SocketAddr) {
         pushover,
     };
 
-    let app = Router::new()
-        .route("/healthz", get(liveness))
-        .route("/readyz", get(readiness))
-        .route("/report", post(crate::report::handle))
-        .route("/ws", get(ws_handler))
-        .route("/", get(index_page))
-        .route("/g/{code}", get(index_page))
-        .fallback_service(
-            ServiceBuilder::new()
-                .layer(SetResponseHeaderLayer::overriding(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("public, max-age=31536000, immutable"),
-                ))
-                .service(ServeDir::new(&web_dir)),
-        )
-        .with_state(state);
+    let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
     tracing::info!("Bones listening on http://{addr}");
@@ -125,6 +110,26 @@ async fn wait_for_signal() {
 
 const READY_BEVY_STALE_MS: u64 = 1_000;
 const LIVE_BEVY_STALE_MS: u64 = 10_000;
+
+pub fn router(state: AppState) -> Router {
+    let web_dir = state.web_dir.clone();
+    Router::new()
+        .route("/healthz", get(liveness))
+        .route("/readyz", get(readiness))
+        .route("/report", post(crate::report::handle))
+        .route("/ws", get(ws_handler))
+        .route("/", get(index_page))
+        .route("/g/{code}", get(index_page))
+        .fallback_service(
+            ServiceBuilder::new()
+                .layer(SetResponseHeaderLayer::overriding(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=31536000, immutable"),
+                ))
+                .service(ServeDir::new(web_dir)),
+        )
+        .with_state(state)
+}
 
 fn bevy_age_ms(channels: &NetChannels) -> Option<u64> {
     let tick = channels.bevy_tick_ms.load(Ordering::Relaxed);
@@ -307,3 +312,6 @@ async fn client_session(socket: WebSocket, state: AppState) {
     }
     state.channels.notify_bevy();
 }
+
+#[cfg(test)]
+mod tests;
