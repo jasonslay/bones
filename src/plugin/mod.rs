@@ -305,9 +305,10 @@ fn leave_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
 fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_code: Option<&str>) {
     if let Some(store) = &channels.store
         && let Ok(Some(code)) = store.get_seat(seat_key)
-            && keep_code != Some(code.as_str()) {
-                let _ = load_store_room(world, store, &code);
-            }
+        && keep_code != Some(code.as_str())
+    {
+        let _ = load_store_room(world, store, &code);
+    }
 
     let targets: Vec<(String, Entity)> = world
         .resource::<GameRooms>()
@@ -335,9 +336,10 @@ fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_c
             pair
         };
         if let Ok(mut map) = channels.player_rooms.lock()
-            && map.get(&old_id).is_some_and(|c| c == &code) {
-                map.remove(&old_id);
-            }
+            && map.get(&old_id).is_some_and(|c| c == &code)
+        {
+            map.remove(&old_id);
+        }
         if let Some(store) = &channels.store {
             let _ = store.del_seat(seat_key);
         }
@@ -351,9 +353,10 @@ fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_c
     }
     for (code, entity) in &empty {
         if let Some(store) = &channels.store
-            && let Err(err) = store.delete(code) {
-                tracing::warn!("valkey delete {code}: {err}");
-            }
+            && let Err(err) = store.delete(code)
+        {
+            tracing::warn!("valkey delete {code}: {err}");
+        }
         world.despawn(*entity);
     }
     for code in dirty {
@@ -456,9 +459,10 @@ fn join_or_reclaim(
 
     vacate_seat(world, channels, seat_key, Some(code));
     if let Some(store) = &channels.store
-        && let Err(err) = store.set_seat(seat_key, code) {
-            tracing::warn!("valkey seat: {err}");
-        }
+        && let Err(err) = store.set_seat(seat_key, code)
+    {
+        tracing::warn!("valkey seat: {err}");
+    }
     persist_existing(world, channels, code);
     track_membership(channels, player_id, code);
     send(
@@ -740,9 +744,10 @@ fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
 
 fn send(channels: &NetChannels, player_id: Uuid, msg: ServerMessage) {
     if let Ok(map) = channels.outbound.lock()
-        && let Some(tx) = map.get(&player_id) {
-            let _ = tx.send(msg);
-        }
+        && let Some(tx) = map.get(&player_id)
+    {
+        let _ = tx.send(msg);
+    }
 }
 
 pub fn broadcast_room(world: &World, channels: &NetChannels, code: &str) {

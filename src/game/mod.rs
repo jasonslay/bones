@@ -305,9 +305,10 @@ impl Room {
             self.winner_id = Some(new_id);
         }
         if let Some(pending) = &mut self.pending_bank
-            && pending.player_id == old_id {
-                pending.player_id = new_id;
-            }
+            && pending.player_id == old_id
+        {
+            pending.player_id = new_id;
+        }
     }
 
     /// Drop this seat from a lobby, or unbind the live connection from a started game.
@@ -422,9 +423,10 @@ impl Room {
             return Err("Settings can only be changed in the lobby".into());
         }
         if let Some(secs) = idle_timeout_secs
-            && !crate::protocol::IDLE_TIMEOUT_OPTIONS_SECS.contains(&secs) {
-                return Err("Invalid idle forfeit time".into());
-            }
+            && !crate::protocol::IDLE_TIMEOUT_OPTIONS_SECS.contains(&secs)
+        {
+            return Err("Invalid idle forfeit time".into());
+        }
         let board_threshold = if mode != self.mode {
             mode.default_board_threshold()
         } else {
@@ -511,9 +513,10 @@ impl Room {
             self.reset_turn_state();
         }
         if let Some(p) = self.current_player()
-            && !keep_dice {
-                self.status_message = format!("{}'s turn — {}", p.name, self.turn_hint(p.on_board));
-            }
+            && !keep_dice
+        {
+            self.status_message = format!("{}'s turn — {}", p.name, self.turn_hint(p.on_board));
+        }
         self.set_action_deadline();
     }
 
@@ -653,9 +656,9 @@ impl Room {
             if let Some((banker_id, points)) = steal_from {
                 // Sacrificial steal: bank alone already overshoots. A scoring roll
                 // (overshoot bust) burns the points; a no-score bust returns them.
-                let already_over = room.current_player().is_some_and(|p| {
-                    p.score.saturating_add(room.turn_points) > room.win_score
-                });
+                let already_over = room
+                    .current_player()
+                    .is_some_and(|p| p.score.saturating_add(room.turn_points) > room.win_score);
                 if overshoot && already_over {
                     room.status_message = format!(
                         "{name} stole and busted — {} would go over {}. Those points are gone.",
@@ -703,18 +706,19 @@ impl Room {
         }
 
         if let Some(outcome) = score_dice(self.mode, &self.dice)
-            && outcome.auto_win {
-                self.winner_id = Some(player_id);
-                self.phase = GamePhase::Finished;
-                self.clear_action_deadline();
-                let kind = of_a_kind_win_label(self.mode);
-                self.status_message = if steal_from.is_some() {
-                    format!("{name} stole and rolled {kind} — automatic win!")
-                } else {
-                    format!("{name} rolled {kind} and wins automatically!")
-                };
-                return Ok(());
-            }
+            && outcome.auto_win
+        {
+            self.winner_id = Some(player_id);
+            self.phase = GamePhase::Finished;
+            self.clear_action_deadline();
+            let kind = of_a_kind_win_label(self.mode);
+            self.status_message = if steal_from.is_some() {
+                format!("{name} stole and rolled {kind} — automatic win!")
+            } else {
+                format!("{name} rolled {kind} and wins automatically!")
+            };
+            return Ok(());
+        }
 
         self.status_message = if steal_from.is_some() {
             format!(
@@ -978,9 +982,10 @@ impl Room {
 
     fn apply_pending_bank(&mut self) {
         if let Some(pending) = self.pending_bank.take()
-            && let Some(idx) = self.player_index(pending.player_id) {
-                self.players[idx].score += pending.points;
-            }
+            && let Some(idx) = self.player_index(pending.player_id)
+        {
+            self.players[idx].score += pending.points;
+        }
     }
 
     fn leader_id(&self) -> Option<Uuid> {
@@ -1070,9 +1075,10 @@ impl Room {
         self.players[idx].forfeited = true;
 
         if self.host_id == player_id
-            && let Some(next) = self.players.iter().find(|p| !p.forfeited) {
-                self.host_id = next.id;
-            }
+            && let Some(next) = self.players.iter().find(|p| !p.forfeited)
+        {
+            self.host_id = next.id;
+        }
 
         let reason = match cause {
             ForfeitCause::Manual => format!("{name} forfeited."),

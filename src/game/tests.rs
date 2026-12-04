@@ -86,7 +86,8 @@ fn idle_forfeit_defaults_off() {
 fn custom_board_threshold_enforced() {
     let mut room = Room::new("CUST".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Bones, None, 2_000, None).unwrap();
+    room.update_settings(GameMode::Bones, None, 2_000, None)
+        .unwrap();
     assert_eq!(room.board_threshold, 2_000);
     room.start().unwrap();
     let id = room.players[0].id;
@@ -106,26 +107,38 @@ fn custom_board_threshold_enforced() {
 fn invalid_board_threshold_rejected() {
     let mut room = Room::new("BAD".into(), player("A"));
     // 2 × 6_000 exceeds the default 10,000 limit.
-    assert!(room.update_settings(GameMode::Bones, None, 6_000, None).is_err());
+    assert!(
+        room.update_settings(GameMode::Bones, None, 6_000, None)
+            .is_err()
+    );
     assert_eq!(room.board_threshold, 1_000);
-    assert!(room.update_settings(GameMode::Bones, None, 1_000, Some(1_500)).is_err());
-    room.update_settings(GameMode::Bones, None, 750, None).unwrap();
+    assert!(
+        room.update_settings(GameMode::Bones, None, 1_000, Some(1_500))
+            .is_err()
+    );
+    room.update_settings(GameMode::Bones, None, 750, None)
+        .unwrap();
     assert_eq!(room.board_threshold, 750);
-    room.update_settings(GameMode::Bones, None, 2_000, Some(10_000)).unwrap();
+    room.update_settings(GameMode::Bones, None, 2_000, Some(10_000))
+        .unwrap();
     assert_eq!(room.win_score, 10_000);
 }
 
 #[test]
 fn switching_mode_resets_board_threshold_to_game_default() {
     let mut room = Room::new("SNAP".into(), player("A"));
-    room.update_settings(GameMode::Bones, None, 2_000, None).unwrap();
+    room.update_settings(GameMode::Bones, None, 2_000, None)
+        .unwrap();
     assert_eq!(room.board_threshold, 2_000);
-    room.update_settings(GameMode::Farkle, None, 2_000, None).unwrap();
+    room.update_settings(GameMode::Farkle, None, 2_000, None)
+        .unwrap();
     assert_eq!(room.mode, GameMode::Farkle);
     assert_eq!(room.board_threshold, 500);
-    room.update_settings(GameMode::Farkle, None, 750, None).unwrap();
+    room.update_settings(GameMode::Farkle, None, 750, None)
+        .unwrap();
     assert_eq!(room.board_threshold, 750);
-    room.update_settings(GameMode::Bones, None, 750, None).unwrap();
+    room.update_settings(GameMode::Bones, None, 750, None)
+        .unwrap();
     assert_eq!(room.mode, GameMode::Bones);
     assert_eq!(room.board_threshold, 1_000);
 }
@@ -134,7 +147,8 @@ fn switching_mode_resets_board_threshold_to_game_default() {
 fn idle_forfeit_can_be_disabled() {
     let mut room = Room::new("OFF".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Bones, None, 1_000, None).unwrap();
+    room.update_settings(GameMode::Bones, None, 1_000, None)
+        .unwrap();
     assert!(room.idle_timeout_secs.is_none());
     room.start().unwrap();
     assert!(room.action_deadline_ms.is_none());
@@ -697,17 +711,17 @@ fn mulligan_rerolls_blank_opening_for_unboarded_player() {
     let mut room = room_with_two();
     let id = room.players[0].id;
     assert!(!room.players[0].on_board);
-    with_forced_rolls(
-        vec![vec![2, 3, 4, 6, 6], vec![1, 2, 3, 4, 6]],
-        || {
-            room.roll(id, vec![]).unwrap();
-        },
-    );
+    with_forced_rolls(vec![vec![2, 3, 4, 6, 6], vec![1, 2, 3, 4, 6]], || {
+        room.roll(id, vec![]).unwrap();
+    });
     assert!(!room.bust_showing);
     assert!(room.awaiting_keep);
     assert_eq!(room.dice, vec![1, 2, 3, 4, 6]);
     assert!(room.mulligan_used);
-    assert_eq!(room.mulligan_discarded.as_deref(), Some(&[2, 3, 4, 6, 6][..]));
+    assert_eq!(
+        room.mulligan_discarded.as_deref(),
+        Some(&[2, 3, 4, 6, 6][..])
+    );
     assert!(room.status_message.contains("Mulligan"));
     let view = room.view_for(id);
     assert!(view.mulligan);
@@ -720,12 +734,9 @@ fn mulligan_second_blank_busts() {
     let mut room = room_with_two();
     let a = room.players[0].id;
     let b = room.players[1].id;
-    with_forced_rolls(
-        vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]],
-        || {
-            room.roll(a, vec![]).unwrap();
-        },
-    );
+    with_forced_rolls(vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]], || {
+        room.roll(a, vec![]).unwrap();
+    });
     assert!(room.bust_showing);
     assert_eq!(room.dice, vec![2, 2, 3, 4, 6]);
     assert!(!room.mulligan_used);
@@ -746,7 +757,10 @@ fn boarded_player_gets_no_mulligan() {
     });
     assert!(room.bust_showing);
     assert!(!room.status_message.contains("Mulligan"));
-    assert_eq!(room.status_message, format!("{} busted.", room.players[0].name));
+    assert_eq!(
+        room.status_message,
+        format!("{} busted.", room.players[0].name)
+    );
     assert_eq!(room.current_player().unwrap().id, room.players[1].id);
 }
 
@@ -754,18 +768,15 @@ fn boarded_player_gets_no_mulligan() {
 fn no_mulligan_mid_turn_on_remaining_dice() {
     let mut room = room_with_two();
     let id = room.players[0].id;
-    with_forced_rolls(
-        vec![vec![1, 2, 3, 4, 6], vec![2, 3, 4, 6]],
-        || {
-            room.roll(id, vec![]).unwrap();
-            assert!(room.awaiting_keep);
-            assert!(!room.mulligan_used);
-            room.keep(id, vec![0]).unwrap();
-            assert_eq!(room.turn_points, 100);
-            assert_eq!(room.dice_to_roll(), 4);
-            room.roll(id, vec![]).unwrap();
-        },
-    );
+    with_forced_rolls(vec![vec![1, 2, 3, 4, 6], vec![2, 3, 4, 6]], || {
+        room.roll(id, vec![]).unwrap();
+        assert!(room.awaiting_keep);
+        assert!(!room.mulligan_used);
+        room.keep(id, vec![0]).unwrap();
+        assert_eq!(room.turn_points, 100);
+        assert_eq!(room.dice_to_roll(), 4);
+        room.roll(id, vec![]).unwrap();
+    });
     assert!(room.bust_showing);
     assert!(!room.status_message.contains("Mulligan"));
     assert_eq!(room.current_player().unwrap().id, room.players[1].id);
@@ -776,17 +787,14 @@ fn no_mulligan_on_hot_dice_full_reroll() {
     let mut room = room_with_two();
     let id = room.players[0].id;
     assert!(!room.players[0].on_board);
-    with_forced_rolls(
-        vec![vec![1, 1, 1, 5, 5], vec![2, 3, 4, 6, 6]],
-        || {
-            room.roll(id, vec![]).unwrap();
-            room.keep(id, vec![0, 1, 2, 3, 4]).unwrap();
-            assert!(room.dice.is_empty());
-            assert!(room.turn_points > 0);
-            assert!(room.status_message.contains("Hot dice"));
-            room.roll(id, vec![]).unwrap();
-        },
-    );
+    with_forced_rolls(vec![vec![1, 1, 1, 5, 5], vec![2, 3, 4, 6, 6]], || {
+        room.roll(id, vec![]).unwrap();
+        room.keep(id, vec![0, 1, 2, 3, 4]).unwrap();
+        assert!(room.dice.is_empty());
+        assert!(room.turn_points > 0);
+        assert!(room.status_message.contains("Hot dice"));
+        room.roll(id, vec![]).unwrap();
+    });
     assert!(room.bust_showing);
     assert!(!room.status_message.contains("Mulligan"));
     assert_eq!(room.current_player().unwrap().id, room.players[1].id);
@@ -798,26 +806,23 @@ fn mulligan_resets_each_turn() {
     let a = room.players[0].id;
     let b = room.players[1].id;
 
-    with_forced_rolls(
-        vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]],
-        || room.roll(a, vec![]).unwrap(),
-    );
+    with_forced_rolls(vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]], || {
+        room.roll(a, vec![]).unwrap()
+    });
     assert!(room.bust_showing);
     assert_eq!(room.current_player().unwrap().id, b);
     assert!(!room.mulligan_used);
 
-    with_forced_rolls(
-        vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]],
-        || room.roll(b, vec![]).unwrap(),
-    );
+    with_forced_rolls(vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]], || {
+        room.roll(b, vec![]).unwrap()
+    });
     assert!(room.bust_showing);
     assert_eq!(room.current_player().unwrap().id, a);
     assert!(!room.mulligan_used);
 
-    with_forced_rolls(
-        vec![vec![2, 3, 4, 6, 6], vec![1, 2, 3, 4, 6]],
-        || room.roll(a, vec![]).unwrap(),
-    );
+    with_forced_rolls(vec![vec![2, 3, 4, 6, 6], vec![1, 2, 3, 4, 6]], || {
+        room.roll(a, vec![]).unwrap()
+    });
     assert!(room.awaiting_keep);
     assert!(room.mulligan_used);
     assert!(room.status_message.contains("Mulligan"));
