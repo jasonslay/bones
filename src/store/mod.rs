@@ -182,13 +182,12 @@ impl Store {
         let json = serde_json::to_string(room).map_err(|e| {
             redis::RedisError::from((redis::ErrorKind::Client, "room json", e.to_string()))
         })?;
-        let event =
-            serde_json::to_string(&StoreEvent::Upsert {
-                room: Box::new(room.clone()),
-            })
-            .map_err(|e| {
-                redis::RedisError::from((redis::ErrorKind::Client, "event json", e.to_string()))
-            })?;
+        let event = serde_json::to_string(&StoreEvent::Upsert {
+            room: Box::new(room.clone()),
+        })
+        .map_err(|e| {
+            redis::RedisError::from((redis::ErrorKind::Client, "event json", e.to_string()))
+        })?;
         let expected = match expected {
             None => "new".to_string(),
             Some(v) => v.to_string(),
@@ -205,9 +204,10 @@ impl Store {
         invoke.arg(ROOM_TTL_SECS);
         let saved: i32 = invoke.invoke_async(&mut conn).await?;
         if saved == 1
-            && let Err(err) = conn.publish::<_, _, i32>(CHANNEL, event).await {
-                tracing::warn!("valkey publish: {err}");
-            }
+            && let Err(err) = conn.publish::<_, _, i32>(CHANNEL, event).await
+        {
+            tracing::warn!("valkey publish: {err}");
+        }
         Ok(saved == 1)
     }
 
@@ -255,9 +255,10 @@ impl Store {
             for key in keys {
                 let raw: Option<String> = conn.get(key).await?;
                 if let Some(raw) = raw
-                    && let Ok(room) = serde_json::from_str(&raw) {
-                        rooms.push(room);
-                    }
+                    && let Ok(room) = serde_json::from_str(&raw)
+                {
+                    rooms.push(room);
+                }
             }
             cursor = next;
             if cursor == 0 {

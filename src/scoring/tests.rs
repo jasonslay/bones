@@ -83,13 +83,9 @@ fn six_of_a_kind_wins_farkle() {
     let ones = score_dice(GameMode::Farkle, &[1, 1, 1, 1, 1, 1]).unwrap();
     assert!(ones.auto_win);
     assert!(
-        score_held(
-            GameMode::Farkle,
-            &[6, 6, 6, 6, 6, 6],
-            &[0, 1, 2, 3, 4, 5]
-        )
-        .unwrap()
-        .auto_win
+        score_held(GameMode::Farkle, &[6, 6, 6, 6, 6, 6], &[0, 1, 2, 3, 4, 5])
+            .unwrap()
+            .auto_win
     );
 }
 

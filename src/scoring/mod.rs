@@ -126,9 +126,10 @@ pub fn score_dice(mode: GameMode, dice: &[u8]) -> Option<ScoreOutcome> {
     }
     let counts = face_counts(dice)?;
     if mode == GameMode::Farkle
-        && let Some(special) = farkle_special(&counts, dice.len()) {
-            return Some(special);
-        }
+        && let Some(special) = farkle_special(&counts, dice.len())
+    {
+        return Some(special);
+    }
     score_n_of_a_kind(mode, &counts)
 }
 
@@ -167,13 +168,14 @@ pub fn score_held(mode: GameMode, dice: &[u8], selected: &[usize]) -> Option<Hel
     }
 
     if mode == GameMode::Farkle
-        && let Some(special) = farkle_special(&counts, selected.len()) {
-            return Some(HeldScore {
-                points: special.points,
-                auto_win: false,
-                used: used_all,
-            });
-        }
+        && let Some(special) = farkle_special(&counts, selected.len())
+    {
+        return Some(HeldScore {
+            points: special.points,
+            auto_win: false,
+            used: used_all,
+        });
+    }
 
     let auto_win_at = mode.dice_count();
     for (_, idxs) in by_face.iter().enumerate().skip(1) {

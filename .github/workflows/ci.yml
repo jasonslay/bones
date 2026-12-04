@@ -26,6 +26,9 @@ jobs:
       - name: Clippy
         run: cargo clippy -- -D warnings
 
+      - name: Rustfmt
+        run: cargo fmt --all -- --check
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

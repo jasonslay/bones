@@ -43,8 +43,8 @@ fn parse_mode(mode: &str) -> GameMode {
 
 fn load() -> FixtureFile {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/scoring.json");
-    let raw = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let raw =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&raw).unwrap_or_else(|e| panic!("parse {}: {e}", path.display()))
 }
 

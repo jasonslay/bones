@@ -195,8 +195,7 @@ fn two_player_table() -> (
 
 #[test]
 fn guest_receives_live_state_when_host_plays() {
-    let (mut app, channels, host, _guest, _code, mut host_rx, mut guest_rx) =
-        two_player_table();
+    let (mut app, channels, host, _guest, _code, mut host_rx, mut guest_rx) = two_player_table();
     push(&channels, host, ClientMessage::StartGame);
     app.update();
     let _ = take(&mut host_rx);
