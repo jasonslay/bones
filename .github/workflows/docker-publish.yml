@@ -150,3 +150,25 @@ jobs:
           fi
           git commit -m "Deploy bones ${tag}"
           git push
+
+  smoke:
+    runs-on: ubuntu-24.04
+    needs: deploy
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Wait for production /readyz
+        run: |
+          set -euo pipefail
+          url="https://bones.jtslay.com/readyz"
+          for attempt in $(seq 1 60); do
+            code=$(curl -sS -o /tmp/readyz-body -w '%{http_code}' --max-time 15 "$url" || echo "000")
+            body=$(tr -d '\r' < /tmp/readyz-body || true)
+            echo "attempt ${attempt}: HTTP ${code} body=${body:-<empty>}"
+            if [ "$code" = "200" ] && [ "$body" = "ok" ]; then
+              echo "production ready"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "timed out after 10 minutes waiting for ${url}"
+          exit 1
