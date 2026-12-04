@@ -24,7 +24,7 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 
 ## Develop
 
-Pull requests and pushes to `main` run **CI** (`.github/workflows/ci.yml`): `cargo test`, `cargo clippy -- -D warnings`, and the scoring fixture check below. Docker images build on `main` via `.github/workflows/docker-publish.yml`.
+Pull requests and pushes to `main` run **CI** (`.github/workflows/ci.yml`): `cargo test`, `cargo clippy -- -D warnings`, and the scoring fixture check below. Docker images build on `main` via `.github/workflows/docker-publish.yml`; that workflow bumps **jts-pi-cluster** and polls `https://bones.jtslay.com/readyz` after deploy.
 
 ```bash
 cargo test
