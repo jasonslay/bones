@@ -16,10 +16,7 @@ fn player(name: &str) -> Player {
 #[test]
 #[ignore = "needs Valkey; run with VALKEY_URL=valkey://127.0.0.1:6379/"]
 fn create_update_and_conflict() {
-    let url = match std::env::var("VALKEY_URL") {
-        Ok(url) if !url.is_empty() => url,
-        _ => return,
-    };
+    let url = std::env::var("VALKEY_URL").expect("VALKEY_URL required (see README)");
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
