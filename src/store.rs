@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-/// Room and seat keys expire this long after the last Redis write.
+/// Room and seat keys expire this long after the last Valkey write.
 const ROOM_TTL_SECS: u64 = 3_600;
 const CHANNEL: &str = "bones:rooms";
 
@@ -203,7 +203,7 @@ impl Store {
         let saved: i32 = invoke.invoke_async(&mut conn).await?;
         if saved == 1 {
             if let Err(err) = conn.publish::<_, _, i32>(CHANNEL, event).await {
-                tracing::warn!("redis publish: {err}");
+                tracing::warn!("valkey publish: {err}");
             }
         }
         Ok(saved == 1)
@@ -272,11 +272,11 @@ pub async fn connect_with_retry(url: &str, handle: tokio::runtime::Handle) -> St
     loop {
         match Store::connect(url, handle.clone()).await {
             Ok(store) => {
-                tracing::info!("connected to redis");
+                tracing::info!("connected to valkey");
                 return store;
             }
             Err(err) => {
-                tracing::warn!("redis connect failed: {err}; retrying");
+                tracing::warn!("valkey connect failed: {err}; retrying");
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(Duration::from_secs(5));
             }
@@ -302,9 +302,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs Redis; run with REDIS_URL=redis://127.0.0.1:6379/"]
+    #[ignore = "needs Valkey; run with VALKEY_URL=redis://127.0.0.1:6379/"]
     fn create_update_and_conflict() {
-        let url = match std::env::var("REDIS_URL") {
+        let url = match std::env::var("VALKEY_URL") {
             Ok(url) if !url.is_empty() => url,
             _ => return,
         };
@@ -313,7 +313,7 @@ mod tests {
             .build()
             .unwrap();
         let handle = rt.handle().clone();
-        let store = rt.block_on(Store::connect(&url, handle)).expect("redis");
+        let store = rt.block_on(Store::connect(&url, handle)).expect("valkey");
         let mut room = Room::new("TSTRS".into(), player("Host"));
         assert!(store.create(&room).unwrap());
         assert!(!store.create(&room).unwrap());

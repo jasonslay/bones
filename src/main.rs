@@ -28,10 +28,10 @@ fn main() {
         .expect("tokio runtime");
     let handle = rt.handle().clone();
 
-    let store = match std::env::var("REDIS_URL") {
+    let store = match std::env::var("VALKEY_URL") {
         Ok(url) if !url.is_empty() => Some(rt.block_on(store::connect_with_retry(&url, handle))),
         _ => {
-            tracing::warn!("REDIS_URL unset; rooms stay in memory on this process");
+            tracing::warn!("VALKEY_URL unset; rooms stay in memory on this process");
             None
         }
     };
@@ -53,8 +53,8 @@ fn main() {
                     .subscribe(sub_channels.clone(), shutdown.clone(), ready.take())
                     .await
                 {
-                    Ok(()) => tracing::warn!("redis subscriber ended"),
-                    Err(err) => tracing::error!("redis subscriber ended: {err}"),
+                    Ok(()) => tracing::warn!("valkey subscriber ended"),
+                    Err(err) => tracing::error!("valkey subscriber ended: {err}"),
                 }
                 if *shutdown.borrow() {
                     break;
@@ -69,7 +69,7 @@ fn main() {
                     q.extend(rooms.into_iter().map(|room| StoreEvent::Upsert { room }));
                 }
             }
-            Err(err) => tracing::warn!("redis hydrate failed: {err}"),
+            Err(err) => tracing::warn!("valkey hydrate failed: {err}"),
         }
     }
 

@@ -158,7 +158,7 @@ async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
     }
     if let Some(store) = &state.channels.store {
         if store.ping_async().await.is_err() {
-            return (StatusCode::SERVICE_UNAVAILABLE, "redis");
+            return (StatusCode::SERVICE_UNAVAILABLE, "valkey");
         }
     }
     (StatusCode::OK, "ok")

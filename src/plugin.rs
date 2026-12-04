@@ -347,7 +347,7 @@ fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_c
     for (code, entity) in &empty {
         if let Some(store) = &channels.store {
             if let Err(err) = store.delete(code) {
-                tracing::warn!("redis delete {code}: {err}");
+                tracing::warn!("valkey delete {code}: {err}");
             }
         }
         world.despawn(*entity);
@@ -453,7 +453,7 @@ fn join_or_reclaim(
     vacate_seat(world, channels, seat_key, Some(code));
     if let Some(store) = &channels.store {
         if let Err(err) = store.set_seat(seat_key, code) {
-            tracing::warn!("redis seat: {err}");
+            tracing::warn!("valkey seat: {err}");
         }
     }
     persist_existing(world, channels, code);
@@ -572,7 +572,7 @@ fn insert_new_room(world: &mut World, channels: &NetChannels, player: Player) ->
                 }
                 Ok(false) => continue,
                 Err(err) => {
-                    tracing::warn!("redis create: {err}");
+                    tracing::warn!("valkey create: {err}");
                     return None;
                 }
             }
@@ -634,10 +634,10 @@ fn persist_existing(world: &mut World, channels: &NetChannels, code: &str) {
         Ok(true) => {}
         Ok(false) => {
             drop(room);
-            tracing::debug!("redis conflict on {code}; reloading");
+            tracing::debug!("valkey conflict on {code}; reloading");
             let _ = load_store_room(world, store, code);
         }
-        Err(err) => tracing::warn!("redis update {code}: {err}"),
+        Err(err) => tracing::warn!("valkey update {code}: {err}"),
     }
 }
 
