@@ -1,16 +1,16 @@
 use crate::game::Room;
 use crate::plugin::NetChannels;
 use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+use tokio::sync::watch;
+use uuid::Uuid;
 use valkey::AsyncCommands;
 use valkey::Client;
 use valkey::RedisError as ValkeyError;
 use valkey::RedisResult as ValkeyResult;
 use valkey::aio::ConnectionManager;
 use valkey::{ErrorKind, Script, cmd};
-use serde::{Deserialize, Serialize};
-use std::time::Duration;
-use tokio::sync::watch;
-use uuid::Uuid;
 
 /// Room and seat keys expire this long after the last Valkey write.
 const ROOM_TTL_SECS: u64 = 3_600;
@@ -183,15 +183,12 @@ impl Store {
     }
 
     async fn save_async(&self, room: &Room, expected: Option<u64>) -> ValkeyResult<bool> {
-        let json = serde_json::to_string(room).map_err(|e| {
-            ValkeyError::from((ErrorKind::Client, "room json", e.to_string()))
-        })?;
+        let json = serde_json::to_string(room)
+            .map_err(|e| ValkeyError::from((ErrorKind::Client, "room json", e.to_string())))?;
         let event = serde_json::to_string(&StoreEvent::Upsert {
             room: Box::new(room.clone()),
         })
-        .map_err(|e| {
-            ValkeyError::from((ErrorKind::Client, "event json", e.to_string()))
-        })?;
+        .map_err(|e| ValkeyError::from((ErrorKind::Client, "event json", e.to_string())))?;
         let expected = match expected {
             None => "new".to_string(),
             Some(v) => v.to_string(),
@@ -219,9 +216,7 @@ impl Store {
         let event = serde_json::to_string(&StoreEvent::Delete {
             code: code.to_string(),
         })
-        .map_err(|e| {
-            ValkeyError::from((ErrorKind::Client, "event json", e.to_string()))
-        })?;
+        .map_err(|e| ValkeyError::from((ErrorKind::Client, "event json", e.to_string())))?;
         let mut conn = self.conn.clone();
         let _: () = conn.del(Self::room_key(code)).await?;
         let _: i32 = conn.publish(CHANNEL, event).await?;
