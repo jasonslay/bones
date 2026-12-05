@@ -50,8 +50,6 @@ pub async fn serve(channels: NetChannels, web_dir: PathBuf, addr: SocketAddr) {
     let pushover = crate::report::Pushover::from_env();
     if pushover.is_some() {
         tracing::info!("bug reports enabled (pushover)");
-    } else {
-        tracing::warn!("PUSHOVER_API_TOKEN or PUSHOVER_USER_KEY unset; bug reports disabled");
     }
     let state = AppState {
         channels: channels.clone(),
