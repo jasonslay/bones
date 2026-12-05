@@ -26,18 +26,27 @@ pub struct Pushover {
 
 impl Pushover {
     pub fn from_env() -> Option<Self> {
-        let token = std::env::var("PUSHOVER_API_TOKEN")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())?;
-        let user = std::env::var("PUSHOVER_USER_KEY")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())?;
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .ok()?;
+        let token = match env_nonempty("PUSHOVER_API_TOKEN") {
+            Some(value) => value,
+            None => {
+                tracing::warn!("bug reports disabled: PUSHOVER_API_TOKEN unset or empty");
+                return None;
+            }
+        };
+        let user = match env_nonempty("PUSHOVER_USER_KEY") {
+            Some(value) => value,
+            None => {
+                tracing::warn!("bug reports disabled: PUSHOVER_USER_KEY unset or empty");
+                return None;
+            }
+        };
+        let http = match build_http_client() {
+            Ok(client) => client,
+            Err(err) => {
+                tracing::warn!("bug reports disabled: pushover HTTP client: {err}");
+                return None;
+            }
+        };
         Some(Self {
             token,
             user,
@@ -45,6 +54,24 @@ impl Pushover {
             limiter: Arc::new(Mutex::new(HashMap::new())),
         })
     }
+}
+
+fn env_nonempty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
+    let roots: Vec<reqwest::Certificate> = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .map(|cert| reqwest::Certificate::from_der(cert.as_ref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .tls_certs_only(roots)
+        .build()
 }
 
 #[derive(Debug, Deserialize)]
