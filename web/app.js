@@ -490,6 +490,7 @@ function snapshotFromGame(g) {
     event_log: Array.isArray(g.event_log) ? g.event_log.slice(-40) : [],
     winner: winner?.name || "",
     reconnecting: !!state.reconnecting,
+    game_log_path: g.log_path || "",
   };
 }
 
@@ -501,6 +502,7 @@ function reportContext() {
     code: g?.code || snapshot?.code || lastRoomCode() || "",
     phase: g?.phase || snapshot?.phase || "home",
     url: location.href,
+    game_log_path: g?.log_path || snapshot?.game_log_path || "",
     snapshot,
   };
 }

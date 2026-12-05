@@ -41,6 +41,7 @@ fn sample_view() -> GameView {
         winner_id: None,
         action_deadline_ms: None,
         event_log: Vec::new(),
+        log_path: "/games/ABC12/log/00000000-0000-0000-0000-000000000000".into(),
     }
 }
 
