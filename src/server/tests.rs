@@ -176,12 +176,17 @@ async fn game_log_rejects_bad_token_shape() {
     assert!(body.contains("no longer available"));
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "needs Valkey; run with VALKEY_URL=valkey://127.0.0.1:6379/"]
-async fn game_log_served_from_valkey_until_deleted() {
+fn game_log_served_from_valkey_until_deleted() {
     let url = std::env::var("VALKEY_URL").expect("VALKEY_URL required (see README)");
-    let store = Store::connect(&url, tokio::runtime::Handle::current())
-        .await
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let handle = rt.handle().clone();
+    let store = rt
+        .block_on(Store::connect(&url, handle))
         .expect("valkey");
     let host = crate::game::Player {
         id: Uuid::new_v4(),
@@ -198,28 +203,25 @@ async fn game_log_served_from_valkey_until_deleted() {
     assert!(store.create(&room).unwrap());
 
     let state = state_with_store(web_dir(), Some(store.clone()));
-    let (status, body, _) = get(
+    let (status, body, _) = rt.block_on(get(
         router(state),
         &format!("/games/VLG01/log/{token}?format=json"),
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("VLG01"));
 
     let wrong = Uuid::new_v4();
-    let (status, _, _) = get(
+    let (status, _, _) = rt.block_on(get(
         router(state_with_store(web_dir(), Some(store.clone()))),
         &format!("/games/VLG01/log/{wrong}?format=json"),
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::NOT_FOUND);
 
     store.delete("VLG01").unwrap();
-    let (status, body, _) = get(
+    let (status, body, _) = rt.block_on(get(
         router(state_with_store(web_dir(), Some(store))),
         &format!("/games/VLG01/log/{token}?format=json"),
-    )
-    .await;
+    ));
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body.contains("no longer available"));
 }
