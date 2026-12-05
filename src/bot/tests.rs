@@ -57,7 +57,7 @@ fn bot_decisions_apply_without_error_on_rolled_hands() {
         room.players.push(bot_player("Bot 1"));
         room.win_score = 10_000;
         room.board_threshold = 500;
-        room.start().unwrap();
+        crate::game::with_forced_round_starter(0, || room.start().unwrap());
         let bot_id = room.players[1].id;
         room.turn_index = 1;
         room.dice = dice;
@@ -74,7 +74,7 @@ fn all_bots_game_runs_to_completion() {
     crate::game::with_forced_rolls(vec![vec![4, 4, 4, 4, 4]], || {
         let mut room = Room::new("BOT2".into(), bot_player("Bot 1"));
         room.add_bot().unwrap();
-        room.start().unwrap();
+        crate::game::with_forced_round_starter(0, || room.start().unwrap());
 
         for _ in 0..12 {
             if room.phase == GamePhase::Finished {
@@ -99,7 +99,7 @@ fn humans_and_bots_advance_turns_without_stalling() {
     crate::game::with_forced_rolls(vec![vec![5, 2, 3, 4, 6], vec![1, 2, 3, 4, 6]], || {
         let mut room = Room::new("BOT3".into(), human("Host"));
         room.add_bot().unwrap();
-        room.start().unwrap();
+        crate::game::with_forced_round_starter(0, || room.start().unwrap());
         for _ in 0..6 {
             if room.phase == GamePhase::Finished {
                 break;
@@ -126,7 +126,7 @@ fn steal_window_bot_decline_is_legal() {
     room.players.push(human("C"));
     room.win_score = 10_000;
     room.board_threshold = 500;
-    room.start().unwrap();
+    crate::game::with_forced_round_starter(0, || room.start().unwrap());
     room.players[0].on_board = true;
     room.players[0].score = 1000;
     room.players[1].on_board = true;
