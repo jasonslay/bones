@@ -86,6 +86,24 @@ fn snapshot_includes_scores_dice_and_recent_status() {
 }
 
 #[test]
+fn from_env_loads_when_vars_set() {
+    let _lock = env_lock();
+    unsafe { std::env::set_var("PUSHOVER_API_TOKEN", "test-token") };
+    unsafe { std::env::set_var("PUSHOVER_USER_KEY", "test-user") };
+    let pushover = Pushover::from_env();
+    assert!(pushover.is_some());
+    unsafe {
+        std::env::remove_var("PUSHOVER_API_TOKEN");
+        std::env::remove_var("PUSHOVER_USER_KEY");
+    }
+}
+
+fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[test]
 fn report_body_keeps_user_text_and_fits_pushover() {
     let body = assemble_body(
         "Dice froze after a steal.",

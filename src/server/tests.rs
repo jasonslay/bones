@@ -25,6 +25,7 @@ fn state_with_store(web_dir: PathBuf, store: Option<Store>) -> AppState {
         channels,
         web_dir,
         pushover: None,
+        pushover_required: false,
     }
 }
 
@@ -103,6 +104,15 @@ async fn readyz_unavailable_when_bevy_stale() {
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body, "bevy");
+}
+
+#[tokio::test]
+async fn readyz_unavailable_when_pushover_required_but_missing() {
+    let mut state = fresh_state(web_dir());
+    state.pushover_required = true;
+    let (status, body, _) = get(router(state), "/readyz").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body, "pushover");
 }
 
 #[tokio::test]

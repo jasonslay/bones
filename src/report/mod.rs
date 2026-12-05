@@ -24,19 +24,30 @@ pub struct Pushover {
     limiter: Arc<Mutex<HashMap<String, Instant>>>,
 }
 
+fn non_empty_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 impl Pushover {
     pub fn from_env() -> Option<Self> {
-        let token = std::env::var("PUSHOVER_API_TOKEN")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())?;
-        let user = std::env::var("PUSHOVER_USER_KEY")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())?;
+        let token = non_empty_env("PUSHOVER_API_TOKEN").or_else(|| {
+            tracing::warn!("Pushover disabled: PUSHOVER_API_TOKEN is missing or empty");
+            None
+        })?;
+        let user = non_empty_env("PUSHOVER_USER_KEY").or_else(|| {
+            tracing::warn!("Pushover disabled: PUSHOVER_USER_KEY is missing or empty");
+            None
+        })?;
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()
+            .map_err(|err| {
+                tracing::error!("Pushover disabled: HTTP client failed to build: {err}");
+                err
+            })
             .ok()?;
         Some(Self {
             token,

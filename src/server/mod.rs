@@ -28,6 +28,16 @@ pub struct AppState {
     pub channels: NetChannels,
     pub web_dir: PathBuf,
     pub pushover: Option<crate::report::Pushover>,
+    pub pushover_required: bool,
+}
+
+fn env_truthy(key: &str) -> bool {
+    std::env::var(key).is_ok_and(|v| {
+        matches!(
+            v.trim().to_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
 }
 
 pub fn new_channels(store: Option<crate::store::Store>) -> NetChannels {
@@ -47,16 +57,20 @@ pub fn new_channels(store: Option<crate::store::Store>) -> NetChannels {
 }
 
 pub async fn serve(channels: NetChannels, web_dir: PathBuf, addr: SocketAddr) {
+    let pushover_required = env_truthy("BONES_REQUIRE_PUSHOVER");
     let pushover = crate::report::Pushover::from_env();
-    if pushover.is_some() {
-        tracing::info!("bug reports enabled (pushover)");
-    } else {
-        tracing::warn!("PUSHOVER_API_TOKEN or PUSHOVER_USER_KEY unset; bug reports disabled");
+    match (&pushover, pushover_required) {
+        (Some(_), _) => tracing::info!("bug reports enabled (pushover)"),
+        (None, true) => tracing::error!(
+            "BONES_REQUIRE_PUSHOVER is set but Pushover is not configured; /readyz will fail"
+        ),
+        (None, false) => tracing::warn!("bug reports disabled (Pushover not configured)"),
     }
     let state = AppState {
         channels: channels.clone(),
         web_dir: web_dir.clone(),
         pushover,
+        pushover_required,
     };
 
     let app = router(state);
@@ -167,6 +181,9 @@ async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
         && store.ping_async().await.is_err()
     {
         return (StatusCode::SERVICE_UNAVAILABLE, "valkey");
+    }
+    if state.pushover_required && state.pushover.is_none() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "pushover");
     }
     (StatusCode::OK, "ok")
 }
