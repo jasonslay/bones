@@ -121,8 +121,7 @@ pub fn next_idle_wait(world: &World) -> Duration {
         .values()
         .filter_map(|entity| {
             let room = world.get::<Room>(*entity)?;
-            room.action_deadline_ms
-                .or(room.bot_action_at_ms)
+            room.action_deadline_ms.or(room.bot_action_at_ms)
         })
         .min()
         .map(|deadline| deadline.saturating_sub(now));
@@ -304,7 +303,9 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
             });
         }
         ClientMessage::RemoveBot { player_id: bot_id } => {
-            with_room_mut(world, channels, player_id, |room| room.remove_bot(player_id, bot_id));
+            with_room_mut(world, channels, player_id, |room| {
+                room.remove_bot(player_id, bot_id)
+            });
         }
         ClientMessage::Pong => {}
     }

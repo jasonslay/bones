@@ -437,10 +437,7 @@ impl Room {
             forfeited: false,
             is_bot: true,
         });
-        self.status_message = format!(
-            "Bot {n} joined — {} player(s).",
-            self.players.len()
-        );
+        self.status_message = format!("Bot {n} joined — {} player(s).", self.players.len());
         Ok(())
     }
 
@@ -459,10 +456,7 @@ impl Room {
         }
         let name = self.players[idx].name.clone();
         self.players.remove(idx);
-        self.status_message = format!(
-            "{name} removed — {} player(s).",
-            self.players.len()
-        );
+        self.status_message = format!("{name} removed — {} player(s).", self.players.len());
         Ok(())
     }
 

@@ -96,28 +96,25 @@ fn all_bots_game_runs_to_completion() {
 
 #[test]
 fn humans_and_bots_advance_turns_without_stalling() {
-    crate::game::with_forced_rolls(
-        vec![vec![5, 2, 3, 4, 6], vec![1, 2, 3, 4, 6]],
-        || {
-            let mut room = Room::new("BOT3".into(), human("Host"));
-            room.add_bot().unwrap();
-            room.start().unwrap();
-            for _ in 0..6 {
-                if room.phase == GamePhase::Finished {
-                    break;
-                }
-                let Some(actor) = room.acting_player_id() else {
-                    break;
-                };
-                if room.acting_player().is_some_and(|p| p.is_bot) {
-                    assert!(act(&mut room, actor));
-                } else {
-                    drive_human_turn(&mut room, actor);
-                }
+    crate::game::with_forced_rolls(vec![vec![5, 2, 3, 4, 6], vec![1, 2, 3, 4, 6]], || {
+        let mut room = Room::new("BOT3".into(), human("Host"));
+        room.add_bot().unwrap();
+        room.start().unwrap();
+        for _ in 0..6 {
+            if room.phase == GamePhase::Finished {
+                break;
             }
-            assert_ne!(room.phase, GamePhase::Lobby);
-        },
-    );
+            let Some(actor) = room.acting_player_id() else {
+                break;
+            };
+            if room.acting_player().is_some_and(|p| p.is_bot) {
+                assert!(act(&mut room, actor));
+            } else {
+                drive_human_turn(&mut room, actor);
+            }
+        }
+        assert_ne!(room.phase, GamePhase::Lobby);
+    });
 }
 
 #[test]
