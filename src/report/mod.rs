@@ -120,6 +120,8 @@ pub struct ReportPlayer {
     pub host: bool,
     #[serde(default)]
     pub current: bool,
+    #[serde(default)]
+    pub bot: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -178,9 +180,12 @@ fn format_player(p: &ReportPlayer) -> String {
     if p.current {
         tags.push("turn");
     }
+    if p.bot {
+        tags.push("bot");
+    }
     if p.forfeited {
         tags.push("out");
-    } else if !p.connected {
+    } else if !p.bot && !p.connected {
         tags.push("away");
     }
     let board = if p.on_board { "on" } else { "off" };

@@ -549,6 +549,60 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   color: var(--ivory-dim);
 }
 
+.lobby-bots {
+  margin-top: 0.75rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(243, 234, 215, 0.12);
+}
+
+.lobby-bots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.lobby-bots-label {
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ivory-dim);
+}
+
+.lobby-bot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.lobby-bot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.lobby-bot-name {
+  font-family: var(--font-brand);
+  font-size: 1.2rem;
+  letter-spacing: 0.04em;
+}
+
+.lobby-bots-hint {
+  margin: 0.55rem 0 0;
+  font-size: 0.88rem;
+  color: var(--ivory-dim);
+  line-height: 1.4;
+}
+
+.player-chip .badge.bot {
+  color: #9fd6ff;
+  border-color: rgba(159, 214, 255, 0.45);
+}
+
 .lobby-fields {
   display: grid;
   gap: 0.85rem;
