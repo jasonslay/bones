@@ -10,6 +10,7 @@ fn player(name: &str) -> Player {
         on_board: false,
         connected: true,
         forfeited: false,
+        is_bot: false,
     }
 }
 

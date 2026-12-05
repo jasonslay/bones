@@ -9,6 +9,7 @@ fn player(name: &str) -> Player {
         on_board: false,
         connected: true,
         forfeited: false,
+        is_bot: false,
     }
 }
 
@@ -24,6 +25,20 @@ fn room_with_two() -> Room {
 fn needs_two_to_start() {
     let mut room = Room::new("X".into(), player("Solo"));
     assert!(room.start().is_err());
+}
+
+#[test]
+fn host_can_add_and_remove_bots_in_lobby() {
+    let mut room = Room::new("BOTS".into(), player("Host"));
+    let host_id = room.host_id;
+    room.add_bot().unwrap();
+    room.add_bot().unwrap();
+    assert_eq!(room.players.len(), 3);
+    assert!(room.players[1].is_bot);
+    let bot_id = room.players[2].id;
+    room.remove_bot(host_id, bot_id).unwrap();
+    assert_eq!(room.players.len(), 2);
+    room.start().unwrap();
 }
 
 #[test]
@@ -200,6 +215,7 @@ fn reclaim_keeps_host() {
             on_board: true,
             connected: false,
             forfeited: false,
+            is_bot: false,
         },
     );
     room.players.push(player("Guest"));

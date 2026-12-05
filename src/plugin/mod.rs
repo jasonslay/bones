@@ -99,13 +99,30 @@ pub fn timeout_due(world: &World) -> bool {
         })
 }
 
+pub fn bot_due(world: &World) -> bool {
+    let now = crate::game::now_ms();
+    world
+        .resource::<GameRooms>()
+        .by_code
+        .values()
+        .any(|entity| {
+            world
+                .get::<Room>(*entity)
+                .and_then(|room| room.bot_action_at_ms)
+                .is_some_and(|deadline| now >= deadline)
+        })
+}
+
 pub fn next_idle_wait(world: &World) -> Duration {
     let now = crate::game::now_ms();
     let remaining = world
         .resource::<GameRooms>()
         .by_code
         .values()
-        .filter_map(|entity| world.get::<Room>(*entity)?.action_deadline_ms)
+        .filter_map(|entity| {
+            let room = world.get::<Room>(*entity)?;
+            room.action_deadline_ms.or(room.bot_action_at_ms)
+        })
         .min()
         .map(|deadline| deadline.saturating_sub(now));
     match remaining {
@@ -128,6 +145,7 @@ impl Plugin for BonesGamePlugin {
             (
                 touch_heartbeat,
                 process_net_commands,
+                run_bot_turns,
                 check_forfeit_timeouts,
                 exit_on_shutdown,
             )
@@ -171,6 +189,7 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
                 on_board: false,
                 connected: true,
                 forfeited: false,
+                is_bot: false,
             };
             let Some(code) = insert_new_room(world, channels, player) else {
                 send(
@@ -273,6 +292,20 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
         }
         ClientMessage::Sync => {
             resync_player(world, channels, player_id);
+        }
+        ClientMessage::AddBot => {
+            with_room_mut(world, channels, player_id, |room| {
+                if player_id != room.host_id {
+                    Err("Only the host can add bots".into())
+                } else {
+                    room.add_bot()
+                }
+            });
+        }
+        ClientMessage::RemoveBot { player_id: bot_id } => {
+            with_room_mut(world, channels, player_id, |room| {
+                room.remove_bot(player_id, bot_id)
+            });
         }
         ClientMessage::Pong => {}
     }
@@ -424,7 +457,7 @@ fn join_or_reclaim(
                 }
             })
         } else if next.phase == GamePhase::Lobby {
-            if next.players.len() >= 8 {
+            if next.players.len() >= crate::protocol::MAX_PLAYERS {
                 Err("Game is full".into())
             } else {
                 next.players.push(Player {
@@ -435,6 +468,7 @@ fn join_or_reclaim(
                     on_board: false,
                     connected: true,
                     forfeited: false,
+                    is_bot: false,
                 });
                 next.status_message = format!(
                     "{} joined — {} player(s).",
@@ -539,6 +573,7 @@ fn with_room_mut(
         let mut next = room.clone();
         match f(&mut next) {
             Ok(()) => {
+                next.schedule_bot_turn(crate::bot::delay_ms());
                 *room = next;
                 Ok(())
             }
@@ -772,6 +807,61 @@ pub fn broadcast_room(world: &World, channels: &NetChannels, code: &str) {
     for pid in players {
         let view = room.view_for(pid);
         send(channels, pid, ServerMessage::State(Box::new(view)));
+    }
+}
+
+fn run_bot_turns(world: &mut World) {
+    let channels = world.resource::<NetChannels>().clone();
+    let now = crate::game::now_ms();
+    let rooms: Vec<(String, Entity)> = world
+        .resource::<GameRooms>()
+        .by_code
+        .iter()
+        .map(|(code, entity)| (code.clone(), *entity))
+        .collect();
+    let mut dirty = Vec::new();
+    for (code, entity) in rooms {
+        if let Some(mut room) = world.get_mut::<Room>(entity)
+            && room.bot_action_at_ms.is_none()
+            && room
+                .acting_player()
+                .is_some_and(|p| p.is_bot && !p.forfeited)
+        {
+            room.schedule_bot_turn(crate::bot::delay_ms());
+        }
+        let should_run = world
+            .get::<Room>(entity)
+            .and_then(|room| room.bot_action_at_ms)
+            .is_some_and(|deadline| now >= deadline);
+        if !should_run {
+            continue;
+        }
+        let changed = {
+            let Some(mut room) = world.get_mut::<Room>(entity) else {
+                continue;
+            };
+            let Some(actor) = room.acting_player_id() else {
+                room.clear_bot_schedule();
+                continue;
+            };
+            if !room.acting_player().is_some_and(|p| p.is_bot) {
+                room.clear_bot_schedule();
+                continue;
+            }
+            room.bot_action_at_ms = None;
+            crate::bot::act(&mut room, actor);
+            if room.acting_player().is_some_and(|p| p.is_bot) {
+                room.schedule_bot_turn(crate::bot::delay_ms());
+            }
+            true
+        };
+        if changed {
+            persist_existing(world, &channels, &code);
+            dirty.push(code);
+        }
+    }
+    for code in dirty {
+        broadcast_room(world, &channels, &code);
     }
 }
 

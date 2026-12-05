@@ -55,6 +55,9 @@ pub struct Room {
     pub action_deadline_ms: Option<u64>,
     #[serde(default)]
     pub version: u64,
+    /// Earliest time (epoch ms) the server should run the acting bot's turn.
+    #[serde(default)]
+    pub bot_action_at_ms: Option<u64>,
 }
 
 fn default_board_threshold() -> u32 {
@@ -74,6 +77,8 @@ pub struct Player {
     pub on_board: bool,
     pub connected: bool,
     pub forfeited: bool,
+    #[serde(default)]
+    pub is_bot: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -114,7 +119,7 @@ fn roll_n(n: usize) -> Vec<u8> {
 }
 
 #[cfg(test)]
-fn with_forced_rolls<T>(rolls: Vec<Vec<u8>>, f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_forced_rolls<T>(rolls: Vec<Vec<u8>>, f: impl FnOnce() -> T) -> T {
     struct ClearOnDrop;
     impl Drop for ClearOnDrop {
         fn drop(&mut self) {
@@ -205,6 +210,7 @@ impl Room {
             status_message: "Waiting for players… share the invite link.".into(),
             action_deadline_ms: None,
             version: 0,
+            bot_action_at_ms: None,
         }
     }
 
@@ -387,6 +393,7 @@ impl Room {
                     on_board: p.on_board,
                     connected: p.connected,
                     forfeited: p.forfeited,
+                    is_bot: p.is_bot,
                 })
                 .collect(),
             current_player_id: self.current_player().map(|p| p.id),
@@ -410,6 +417,89 @@ impl Room {
             winner_id: self.winner_id,
             action_deadline_ms: self.action_deadline_ms,
         }
+    }
+
+    pub fn add_bot(&mut self) -> Result<(), String> {
+        if self.phase != GamePhase::Lobby {
+            return Err("Bots can only be added in the lobby".into());
+        }
+        if self.players.len() >= crate::protocol::MAX_PLAYERS {
+            return Err("Game is full".into());
+        }
+        let n = self.players.iter().filter(|p| p.is_bot).count() + 1;
+        self.players.push(Player {
+            id: Uuid::new_v4(),
+            seat_key: Uuid::new_v4(),
+            name: format!("Bot {n}"),
+            score: 0,
+            on_board: false,
+            connected: true,
+            forfeited: false,
+            is_bot: true,
+        });
+        self.status_message = format!("Bot {n} joined — {} player(s).", self.players.len());
+        Ok(())
+    }
+
+    pub fn remove_bot(&mut self, host_id: Uuid, bot_id: Uuid) -> Result<(), String> {
+        if self.phase != GamePhase::Lobby {
+            return Err("Bots can only be removed in the lobby".into());
+        }
+        if host_id != self.host_id {
+            return Err("Only the host can remove bots".into());
+        }
+        let idx = self
+            .player_index(bot_id)
+            .ok_or_else(|| "Player not found".to_string())?;
+        if !self.players[idx].is_bot {
+            return Err("Only bots can be removed this way".into());
+        }
+        let name = self.players[idx].name.clone();
+        self.players.remove(idx);
+        self.status_message = format!("{name} removed — {} player(s).", self.players.len());
+        Ok(())
+    }
+
+    pub fn acting_player(&self) -> Option<&Player> {
+        self.acting_player_id()
+            .and_then(|id| self.player_index(id).map(|i| &self.players[i]))
+    }
+
+    pub fn schedule_bot_turn(&mut self, delay_ms: u64) {
+        self.bot_action_at_ms = None;
+        let Some(actor) = self.acting_player() else {
+            return;
+        };
+        if !actor.is_bot || actor.forfeited {
+            return;
+        }
+        if matches!(self.phase, GamePhase::Lobby | GamePhase::Finished) {
+            return;
+        }
+        self.bot_action_at_ms = Some(now_ms().saturating_add(delay_ms));
+    }
+
+    pub fn clear_bot_schedule(&mut self) {
+        self.bot_action_at_ms = None;
+    }
+
+    pub fn recover_stuck_bot(&mut self, player_id: Uuid) {
+        if self.acting_player_id() != Some(player_id) {
+            return;
+        }
+        match self.phase {
+            GamePhase::StealWindow => {
+                let _ = self.decline_steal(player_id);
+            }
+            GamePhase::Playing => {
+                self.pending_bank = None;
+                self.begin_next_turn(false);
+                self.status_message =
+                    "A bot hit an error — turn skipped so the table can continue.".into();
+            }
+            _ => {}
+        }
+        self.clear_bot_schedule();
     }
 
     pub fn update_settings(
@@ -1141,6 +1231,12 @@ impl Room {
         let Some(actor) = self.acting_player_id() else {
             return false;
         };
+        if self
+            .player_index(actor)
+            .is_some_and(|i| self.players[i].is_bot)
+        {
+            return false;
+        }
         self.forfeit(actor, ForfeitCause::Timeout).is_ok()
     }
 }

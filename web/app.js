@@ -32,6 +32,8 @@ function dieFaceSvg(face) {
   return svg;
 }
 
+const MAX_PLAYERS = 8;
+
 const state = {
   ws: null,
   playerId: null,
@@ -452,6 +454,7 @@ function snapshotFromGame(g) {
     you: p.id === g.you_are,
     host: p.id === g.host_id,
     current: p.id === g.current_player_id,
+    bot: !!p.is_bot,
   }));
   const banker = g.pending_bank
     ? (g.players || []).find((p) => p.id === g.pending_bank.player_id)
@@ -584,6 +587,7 @@ function renderGame() {
   renderDice(g);
   renderActions(g);
   renderLobbySettings(g);
+  renderLobbyBots(g);
   renderRules(g);
   renderSettings(g);
 }
@@ -706,6 +710,45 @@ function renderLobbySettings(g) {
     }
   }
   lobbySettingsSyncing = false;
+}
+
+function renderLobbyBots(g) {
+  const panel = $("lobby-bots");
+  const list = $("lobby-bot-list");
+  const addBtn = $("add-bot");
+  if (!panel || !list || !addBtn) return;
+  const inLobby = g.phase === "lobby";
+  const isHost = g.you_are === g.host_id;
+  panel.classList.toggle("hidden", !inLobby);
+  if (!inLobby) return;
+
+  const bots = (g.players || []).filter((p) => p.is_bot);
+  list.replaceChildren(
+    ...bots.map((bot) => {
+      const li = document.createElement("li");
+      li.className = "lobby-bot-row";
+      const name = document.createElement("span");
+      name.className = "lobby-bot-name";
+      name.textContent = bot.name;
+      li.appendChild(name);
+      if (isHost) {
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "btn tiny ghost";
+        rm.textContent = "Remove";
+        rm.addEventListener("click", () => {
+          send({ type: "remove_bot", player_id: bot.id });
+        });
+        li.appendChild(rm);
+      }
+      return li;
+    }),
+  );
+
+  const atCap = (g.players || []).length >= MAX_PLAYERS;
+  addBtn.classList.toggle("hidden", !isHost);
+  addBtn.disabled = atCap;
+  addBtn.title = atCap ? `Table is full (${MAX_PLAYERS} players)` : "";
 }
 
 let lobbySettingsSyncing = false;
@@ -853,8 +896,9 @@ function renderScoreboard(g) {
     const scoreText = Number(p.score).toLocaleString("en-US");
     if (scoreEl.textContent !== scoreText) scoreEl.textContent = scoreText;
     const badges = [
+      p.is_bot ? '<span class="badge bot">bot</span>' : "",
       p.forfeited ? '<span class="badge forfeit">forfeited</span>' : "",
-      p.connected ? "" : '<span class="badge">away</span>',
+      !p.is_bot && !p.connected ? '<span class="badge">away</span>' : "",
       g.winner_id === p.id ? '<span class="badge winner">winner</span>' : "",
     ].join("");
     const badgesEl = chip.querySelector(".badges");
@@ -1324,6 +1368,10 @@ async function boot() {
   });
   $("invite-qr-dialog")?.addEventListener("click", (e) => {
     if (e.target === e.currentTarget) e.currentTarget.close();
+  });
+
+  $("add-bot")?.addEventListener("click", () => {
+    send({ type: "add_bot" });
   });
 
   $("copy-link").addEventListener("click", async () => {

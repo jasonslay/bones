@@ -9,6 +9,8 @@ pub const BONES_DICE_COUNT: usize = 5;
 pub const FARKLE_DICE_COUNT: usize = 6;
 /// Allowed idle forfeit durations (seconds). `None` disables the timer.
 pub const IDLE_TIMEOUT_OPTIONS_SECS: &[u64] = &[30, 60, 120, 300, 600, 900, 1_200, 1_800];
+pub const MAX_PLAYERS: usize = 8;
+pub const DEFAULT_BOT_DELAY_MS: u64 = 900;
 /// Keepalive interval. Stays well under typical proxy idle timeouts (~100s).
 pub const WS_PING_INTERVAL_MS: u64 = 20_000;
 
@@ -91,6 +93,10 @@ pub enum ClientMessage {
     LeaveGame,
     /// Quiet snapshot request — same as a refresh without reclaiming the seat.
     Sync,
+    AddBot,
+    RemoveBot {
+        player_id: Uuid,
+    },
     Pong,
 }
 
@@ -158,6 +164,8 @@ pub struct PlayerView {
     pub on_board: bool,
     pub connected: bool,
     pub forfeited: bool,
+    #[serde(default)]
+    pub is_bot: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

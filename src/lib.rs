@@ -1,5 +1,6 @@
 //! Bones game server library.
 
+pub mod bot;
 pub mod game;
 pub mod plugin;
 pub mod protocol;
@@ -99,7 +100,10 @@ pub fn run() {
             if app.should_exit().is_some() {
                 break;
             }
-            if channels.has_pending() || plugin::timeout_due(app.world()) {
+            if channels.has_pending()
+                || plugin::timeout_due(app.world())
+                || plugin::bot_due(app.world())
+            {
                 continue;
             }
             let wait = plugin::next_idle_wait(app.world());
