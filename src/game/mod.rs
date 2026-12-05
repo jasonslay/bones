@@ -1258,7 +1258,15 @@ impl Room {
             return Err("Only the next player can decline".into());
         }
 
-        self.record_log(GameLogKind::StealDecline, player_id, &[], &[], None, None, "");
+        self.record_log(
+            GameLogKind::StealDecline,
+            player_id,
+            &[],
+            &[],
+            None,
+            None,
+            "",
+        );
         self.apply_pending_bank();
         self.begin_next_turn(false);
         Ok(())
@@ -1380,15 +1388,7 @@ impl Room {
                     .map(|p| p.name.clone())
             })
             .unwrap_or_default();
-        self.record_log(
-            GameLogKind::EndGame,
-            player_id,
-            &[],
-            &[],
-            None,
-            None,
-            &note,
-        );
+        self.record_log(GameLogKind::EndGame, player_id, &[], &[], None, None, &note);
         Ok(())
     }
 
