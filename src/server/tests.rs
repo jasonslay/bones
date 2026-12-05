@@ -1,17 +1,23 @@
 use super::*;
 use crate::game;
+use crate::store::Store;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 fn web_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("web")
 }
 
 fn fresh_state(web_dir: PathBuf) -> AppState {
-    let channels = new_channels(None);
+    state_with_store(web_dir, None)
+}
+
+fn state_with_store(web_dir: PathBuf, store: Option<Store>) -> AppState {
+    let channels = new_channels(store);
     channels
         .bevy_tick_ms
         .store(game::now_ms(), Ordering::Relaxed);
@@ -145,6 +151,77 @@ async fn static_assets_use_long_cache() {
             .and_then(|v| v.to_str().ok()),
         Some("public, max-age=31536000, immutable")
     );
+}
+
+#[tokio::test]
+async fn game_log_gone_when_room_missing() {
+    let token = Uuid::new_v4();
+    let (status, body, _) = get(
+        router(fresh_state(web_dir())),
+        &format!("/games/NOPE1/log/{token}?format=json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("no longer available"));
+}
+
+#[tokio::test]
+async fn game_log_rejects_bad_token_shape() {
+    let (status, body, _) = get(
+        router(fresh_state(web_dir())),
+        "/games/ABC12/log/not-a-uuid?format=json",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("no longer available"));
+}
+
+#[tokio::test]
+#[ignore = "needs Valkey; run with VALKEY_URL=valkey://127.0.0.1:6379/"]
+async fn game_log_served_from_valkey_until_deleted() {
+    let url = std::env::var("VALKEY_URL").expect("VALKEY_URL required (see README)");
+    let store = Store::connect(&url, tokio::runtime::Handle::current())
+        .await
+        .expect("valkey");
+    let host = crate::game::Player {
+        id: Uuid::new_v4(),
+        seat_key: Uuid::new_v4(),
+        name: "Host".into(),
+        score: 0,
+        on_board: false,
+        connected: true,
+        forfeited: false,
+        is_bot: false,
+    };
+    let room = crate::game::Room::new("VLG01".into(), host);
+    let token = room.log_token;
+    assert!(store.create(&room).unwrap());
+
+    let state = state_with_store(web_dir(), Some(store.clone()));
+    let (status, body, _) = get(
+        router(state),
+        &format!("/games/VLG01/log/{token}?format=json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("VLG01"));
+
+    let wrong = Uuid::new_v4();
+    let (status, _, _) = get(
+        router(state_with_store(web_dir(), Some(store.clone()))),
+        &format!("/games/VLG01/log/{wrong}?format=json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    store.delete("VLG01").unwrap();
+    let (status, body, _) = get(
+        router(state_with_store(web_dir(), Some(store))),
+        &format!("/games/VLG01/log/{token}?format=json"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("no longer available"));
 }
 
 #[tokio::test]

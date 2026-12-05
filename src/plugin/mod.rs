@@ -64,6 +64,7 @@ pub struct NetChannels {
     pub store: Option<Store>,
     pub bevy_tick_ms: Arc<AtomicU64>,
     pub wake: Wake,
+    pub log_lookups: Arc<Mutex<Vec<crate::gamelog::LogLookup>>>,
 }
 
 impl NetChannels {
@@ -145,6 +146,7 @@ impl Plugin for BonesGamePlugin {
             (
                 touch_heartbeat,
                 process_net_commands,
+                process_log_lookups,
                 run_bot_turns,
                 check_forfeit_timeouts,
                 exit_on_shutdown,
@@ -152,6 +154,32 @@ impl Plugin for BonesGamePlugin {
                 .chain(),
         );
     }
+}
+
+fn process_log_lookups(world: &mut World) {
+    let channels = world.resource::<NetChannels>().clone();
+    let mut pending = Vec::new();
+    if let Ok(mut q) = channels.log_lookups.lock() {
+        pending.append(&mut *q);
+    }
+    for req in pending {
+        let log = lookup_room_log(world, &req.code, req.token);
+        let _ = req.reply.send(log);
+    }
+}
+
+fn lookup_room_log(
+    world: &mut World,
+    code: &str,
+    token: Uuid,
+) -> Option<crate::protocol::GameLogPublic> {
+    let rooms = world.resource::<GameRooms>();
+    let entity = rooms.by_code.get(&code.to_uppercase()).copied()?;
+    let room = world.get::<Room>(entity)?;
+    if room.log_token != token {
+        return None;
+    }
+    Some(room.public_log())
 }
 
 fn process_net_commands(world: &mut World) {

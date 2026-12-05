@@ -161,6 +161,7 @@ pub struct GameView {
     pub action_deadline_ms: Option<u64>,
     #[serde(default)]
     pub event_log: Vec<GameLogEntry>,
+    pub log_path: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -230,6 +231,30 @@ pub enum GamePhase {
 
 pub fn invite_path(code: &str) -> String {
     format!("/g/{code}")
+}
+
+pub fn log_path(code: &str, token: Uuid) -> String {
+    format!("/games/{}/log/{}", code.trim().to_uppercase(), token)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameLogPublic {
+    pub code: String,
+    pub phase: GamePhase,
+    pub mode: GameMode,
+    pub board_threshold: u32,
+    pub win_score: u32,
+    pub players: Vec<GameLogPlayer>,
+    pub events: Vec<GameLogEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameLogPlayer {
+    pub name: String,
+    pub score: u32,
+    pub on_board: bool,
+    pub forfeited: bool,
+    pub is_bot: bool,
 }
 
 #[cfg(test)]

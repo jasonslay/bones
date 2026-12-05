@@ -283,6 +283,7 @@ fn invite_path_includes_code() {
     let room = Room::new("ABC12".into(), player("Host"));
     assert_eq!(room.view_for(room.host_id).invite_path, "/g/ABC12");
     assert_eq!(room.view_for(room.host_id).code, "ABC12");
+    assert!(room.view_for(room.host_id).log_path.contains("/log/"));
 }
 
 #[test]

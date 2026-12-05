@@ -1,6 +1,6 @@
 use crate::protocol::{
-    DEFAULT_WIN_SCORE, GameLogEntry, GameLogKind, GameMode, GamePhase, GameView, PendingBankView,
-    PlayerView, invite_path,
+    DEFAULT_WIN_SCORE, GameLogEntry, GameLogKind, GameLogPlayer, GameLogPublic, GameMode,
+    GamePhase, GameView, PendingBankView, PlayerView, invite_path, log_path as game_log_path,
 };
 use crate::scoring::{can_keep_die, has_any_score, has_playable_keep, score_dice, score_held};
 use bevy::prelude::*;
@@ -71,6 +71,13 @@ pub struct Room {
     event_log: Vec<GameLogEntry>,
     #[serde(default)]
     log_seq: u64,
+    /// Unguessable token for read-only public game log URLs.
+    #[serde(default = "new_log_token")]
+    pub log_token: Uuid,
+}
+
+fn new_log_token() -> Uuid {
+    Uuid::new_v4()
 }
 
 fn default_board_threshold() -> u32 {
@@ -241,6 +248,29 @@ impl Room {
             bot_action_at_ms: None,
             event_log: Vec::new(),
             log_seq: 0,
+            log_token: Uuid::new_v4(),
+        }
+    }
+
+    pub fn public_log(&self) -> GameLogPublic {
+        GameLogPublic {
+            code: self.code.clone(),
+            phase: self.phase,
+            mode: self.mode,
+            board_threshold: self.board_threshold,
+            win_score: self.win_score,
+            players: self
+                .players
+                .iter()
+                .map(|p| GameLogPlayer {
+                    name: p.name.clone(),
+                    score: p.score,
+                    on_board: p.on_board,
+                    forfeited: p.forfeited,
+                    is_bot: p.is_bot,
+                })
+                .collect(),
+            events: self.event_log.clone(),
         }
     }
 
@@ -478,6 +508,7 @@ impl Room {
         GameView {
             code: self.code.clone(),
             invite_path: invite_path(&self.code),
+            log_path: game_log_path(&self.code, self.log_token),
             phase: self.phase,
             mode: self.mode,
             board_threshold: self.board_threshold,
