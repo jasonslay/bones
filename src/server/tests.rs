@@ -185,9 +185,7 @@ fn game_log_served_from_valkey_until_deleted() {
         .build()
         .expect("runtime");
     let handle = rt.handle().clone();
-    let store = rt
-        .block_on(Store::connect(&url, handle))
-        .expect("valkey");
+    let store = rt.block_on(Store::connect(&url, handle)).expect("valkey");
     let host = crate::game::Player {
         id: Uuid::new_v4(),
         seat_key: Uuid::new_v4(),
