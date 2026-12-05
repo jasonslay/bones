@@ -375,6 +375,7 @@ function onServer(msg) {
       state.reconnecting = false;
       applyInvite(msg.code, msg.invite_path);
       rememberRoom(msg.code);
+      send({ type: "sync" });
       break;
     case "state": {
       const code = String(msg.code || "").toUpperCase();
@@ -1261,6 +1262,7 @@ async function boot() {
     try {
       await connect();
       if (intent === "create") {
+        history.replaceState(null, "", "/");
         send({ type: "leave_game" });
         state.game = null;
         state.boundCode = null;
