@@ -87,6 +87,9 @@ pub struct ReportRequest {
     pub url: String,
     #[serde(default)]
     pub snapshot: Option<ReportSnapshot>,
+    /// Read-only game log URL path, e.g. `/games/ABC12/log/<uuid>`.
+    #[serde(default)]
+    pub game_log_path: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -127,6 +130,8 @@ pub struct ReportSnapshot {
     pub winner: String,
     #[serde(default)]
     pub reconnecting: bool,
+    #[serde(default)]
+    pub game_log_path: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -350,6 +355,7 @@ fn assemble_body(
     code: &str,
     phase: &str,
     url: &str,
+    game_log_url: &str,
     snapshot: Option<&ReportSnapshot>,
 ) -> String {
     let user = clip(user, USER_MAX);
@@ -366,6 +372,10 @@ fn assemble_body(
     if !url.is_empty() {
         header.push('\n');
         header.push_str(url);
+    }
+    if !game_log_url.is_empty() {
+        header.push_str("\ngame log: ");
+        header.push_str(game_log_url);
     }
     let mut body = user;
     body.push_str("\n\n");
@@ -463,6 +473,14 @@ pub async fn handle(
         }
     }
     let page = clip(&body.url, 200);
+    let mut game_log_path = clip(&body.game_log_path, 120);
+    if game_log_path.is_empty()
+        && let Some(snap) = body.snapshot.as_ref()
+    {
+        game_log_path = clip(&snap.game_log_path, 120);
+    }
+    let game_log_url =
+        crate::gamelog::log_url_from_path(&headers, &game_log_path).unwrap_or_default();
     tracing::info!(%code, %phase, %ip, ua, "bug report");
     let full = assemble_body(
         &message,
@@ -470,6 +488,7 @@ pub async fn handle(
         &code,
         &phase,
         &page,
+        &game_log_url,
         body.snapshot.as_ref(),
     );
 

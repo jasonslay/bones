@@ -93,10 +93,13 @@ fn report_body_keeps_user_text_and_fits_pushover() {
         "ABC12",
         "playing",
         "https://bones.jtslay.com/g/ABC12",
+        "https://bones.jtslay.com/games/ABC12/log/11111111-1111-1111-1111-111111111111",
         Some(&sample_snapshot()),
     );
     assert!(body.starts_with("Dice froze after a steal."));
     assert!(body.contains("room ABC12"));
+    assert!(body.contains("game log:"));
+    assert!(body.contains("games/ABC12/log/"));
     assert!(body.contains("dice 1 5 2 3 6"));
     assert!(body.chars().count() <= 1024);
 }

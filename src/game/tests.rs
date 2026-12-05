@@ -1,4 +1,9 @@
 use super::*;
+use crate::protocol::GameLogKind;
+
+fn start_for_tests(room: &mut Room) {
+    with_forced_round_starter(0, || room.start().unwrap());
+}
 
 fn player(name: &str) -> Player {
     Player {
@@ -14,11 +19,13 @@ fn player(name: &str) -> Player {
 }
 
 fn room_with_two() -> Room {
-    let mut room = Room::new("TEST1".into(), player("A"));
-    room.win_score = 10_000;
-    room.players.push(player("B"));
-    room.start().unwrap();
-    room
+    with_forced_round_starter(0, || {
+        let mut room = Room::new("TEST1".into(), player("A"));
+        room.win_score = 10_000;
+        room.players.push(player("B"));
+        room.start().unwrap();
+        room
+    })
 }
 
 #[test]
@@ -38,7 +45,18 @@ fn host_can_add_and_remove_bots_in_lobby() {
     let bot_id = room.players[2].id;
     room.remove_bot(host_id, bot_id).unwrap();
     assert_eq!(room.players.len(), 2);
-    room.start().unwrap();
+    start_for_tests(&mut room);
+}
+
+#[test]
+fn rolls_append_to_event_log() {
+    let mut room = room_with_two();
+    let id = room.players[0].id;
+    let before = room.view_for(id).event_log.len();
+    room.roll(id, vec![]).unwrap();
+    let log = room.view_for(id).event_log;
+    assert!(log.len() > before);
+    assert!(log.iter().any(|e| e.kind == GameLogKind::Roll));
 }
 
 #[test]
@@ -57,12 +75,12 @@ fn board_threshold_enforced() {
 fn host_can_switch_to_farkle() {
     let mut room = Room::new("FARK".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Farkle, Some(60), 500, None)
+    room.update_settings(GameMode::Farkle, Some(60), 500, None, None)
         .unwrap();
     assert_eq!(room.mode, GameMode::Farkle);
     assert_eq!(room.board_threshold, 500);
     assert_eq!(room.dice_count(), 6);
-    room.start().unwrap();
+    start_for_tests(&mut room);
     let id = room.players[0].id;
     room.dice = vec![5, 2, 3, 4, 6, 6];
     room.awaiting_keep = true;
@@ -82,7 +100,7 @@ fn host_can_switch_to_farkle() {
 fn settings_locked_after_start() {
     let mut room = room_with_two();
     assert!(
-        room.update_settings(GameMode::Farkle, Some(60), 500, None)
+        room.update_settings(GameMode::Farkle, Some(60), 500, None, None)
             .is_err()
     );
 }
@@ -92,7 +110,7 @@ fn idle_forfeit_defaults_off() {
     let mut room = Room::new("NEW".into(), player("A"));
     assert!(room.idle_timeout_secs.is_none());
     room.players.push(player("B"));
-    room.start().unwrap();
+    start_for_tests(&mut room);
     assert!(room.action_deadline_ms.is_none());
     assert!(!room.check_timeout(now_ms().saturating_add(120_000)));
 }
@@ -101,10 +119,10 @@ fn idle_forfeit_defaults_off() {
 fn custom_board_threshold_enforced() {
     let mut room = Room::new("CUST".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Bones, None, 2_000, None)
+    room.update_settings(GameMode::Bones, None, 2_000, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 2_000);
-    room.start().unwrap();
+    start_for_tests(&mut room);
     let id = room.players[0].id;
     room.dice = vec![1, 1, 1, 2, 3];
     room.awaiting_keep = true;
@@ -123,18 +141,18 @@ fn invalid_board_threshold_rejected() {
     let mut room = Room::new("BAD".into(), player("A"));
     // 2 × 6_000 exceeds the default 10,000 limit.
     assert!(
-        room.update_settings(GameMode::Bones, None, 6_000, None)
+        room.update_settings(GameMode::Bones, None, 6_000, None, None)
             .is_err()
     );
     assert_eq!(room.board_threshold, 1_000);
     assert!(
-        room.update_settings(GameMode::Bones, None, 1_000, Some(1_500))
+        room.update_settings(GameMode::Bones, None, 1_000, Some(1_500), None)
             .is_err()
     );
-    room.update_settings(GameMode::Bones, None, 750, None)
+    room.update_settings(GameMode::Bones, None, 750, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 750);
-    room.update_settings(GameMode::Bones, None, 2_000, Some(10_000))
+    room.update_settings(GameMode::Bones, None, 2_000, Some(10_000), None)
         .unwrap();
     assert_eq!(room.win_score, 10_000);
 }
@@ -142,17 +160,17 @@ fn invalid_board_threshold_rejected() {
 #[test]
 fn switching_mode_resets_board_threshold_to_game_default() {
     let mut room = Room::new("SNAP".into(), player("A"));
-    room.update_settings(GameMode::Bones, None, 2_000, None)
+    room.update_settings(GameMode::Bones, None, 2_000, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 2_000);
-    room.update_settings(GameMode::Farkle, None, 2_000, None)
+    room.update_settings(GameMode::Farkle, None, 2_000, None, None)
         .unwrap();
     assert_eq!(room.mode, GameMode::Farkle);
     assert_eq!(room.board_threshold, 500);
-    room.update_settings(GameMode::Farkle, None, 750, None)
+    room.update_settings(GameMode::Farkle, None, 750, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 750);
-    room.update_settings(GameMode::Bones, None, 750, None)
+    room.update_settings(GameMode::Bones, None, 750, None, None)
         .unwrap();
     assert_eq!(room.mode, GameMode::Bones);
     assert_eq!(room.board_threshold, 1_000);
@@ -162,10 +180,10 @@ fn switching_mode_resets_board_threshold_to_game_default() {
 fn idle_forfeit_can_be_disabled() {
     let mut room = Room::new("OFF".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Bones, None, 1_000, None)
+    room.update_settings(GameMode::Bones, None, 1_000, None, None)
         .unwrap();
     assert!(room.idle_timeout_secs.is_none());
-    room.start().unwrap();
+    start_for_tests(&mut room);
     assert!(room.action_deadline_ms.is_none());
     assert!(!room.check_timeout(now_ms().saturating_add(120_000)));
     assert!(!room.players[0].forfeited);
@@ -175,12 +193,12 @@ fn idle_forfeit_can_be_disabled() {
 fn idle_forfeit_allows_longer_lobby_options() {
     let mut room = Room::new("LONG".into(), player("A"));
     for secs in [600, 900, 1_200, 1_800] {
-        room.update_settings(GameMode::Bones, Some(secs), 1_000, None)
+        room.update_settings(GameMode::Bones, Some(secs), 1_000, None, None)
             .unwrap();
         assert_eq!(room.idle_timeout_secs, Some(secs));
     }
     assert!(
-        room.update_settings(GameMode::Bones, Some(7 * 60), 1_000, None)
+        room.update_settings(GameMode::Bones, Some(7 * 60), 1_000, None, None)
             .is_err()
     );
     assert_eq!(format_duration_secs(1_800), "30 minutes");
@@ -190,9 +208,9 @@ fn idle_forfeit_allows_longer_lobby_options() {
 fn farkle_three_pairs_does_not_bust() {
     let mut room = Room::new("PAIR".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Farkle, Some(60), 500, None)
+    room.update_settings(GameMode::Farkle, Some(60), 500, None, None)
         .unwrap();
-    room.start().unwrap();
+    start_for_tests(&mut room);
     let id = room.players[0].id;
     room.dice = vec![2, 2, 3, 3, 4, 4];
     room.awaiting_keep = true;
@@ -265,6 +283,7 @@ fn invite_path_includes_code() {
     let room = Room::new("ABC12".into(), player("Host"));
     assert_eq!(room.view_for(room.host_id).invite_path, "/g/ABC12");
     assert_eq!(room.view_for(room.host_id).code, "ABC12");
+    assert!(room.view_for(room.host_id).log_path.contains("/log/"));
 }
 
 #[test]
@@ -325,11 +344,50 @@ fn cannot_end_game_in_lobby() {
 }
 
 fn room_with_three() -> Room {
-    let mut room = Room::new("TEST3".into(), player("A"));
+    with_forced_round_starter(0, || {
+        let mut room = Room::new("TEST3".into(), player("A"));
+        room.players.push(player("B"));
+        room.players.push(player("C"));
+        room.start().unwrap();
+        room
+    })
+}
+
+#[test]
+fn lap_complete_randomizes_next_round_starter() {
+    let mut room = room_with_three();
+    room.turn_index = 2;
+    room.turn_starter_index = 0;
+    with_forced_round_starter(1, || room.begin_next_turn(false));
+    assert_eq!(room.turn_index, 1);
+    assert_eq!(room.turn_starter_index, 1);
+}
+
+#[test]
+fn mid_lap_keeps_seating_order() {
+    let mut room = room_with_three();
+    room.begin_next_turn(false);
+    assert_eq!(room.turn_index, 1);
+    assert_eq!(room.turn_starter_index, 0);
+}
+
+#[test]
+fn shuffle_setting_can_reorder_seats_at_start() {
+    let mut room = Room::new("SHUF".into(), player("A"));
     room.players.push(player("B"));
     room.players.push(player("C"));
-    room.start().unwrap();
-    room
+    room.shuffle_player_order = true;
+    let original_first = room.players[0].id;
+    let mut saw_shuffle = false;
+    for _ in 0..32 {
+        let mut trial = room.clone();
+        with_forced_round_starter(0, || trial.start().unwrap());
+        if trial.players[0].id != original_first {
+            saw_shuffle = true;
+            break;
+        }
+    }
+    assert!(saw_shuffle);
 }
 
 #[test]
@@ -595,11 +653,14 @@ fn steal_overshoot_scoring_roll_burns_bank() {
     room.players[1].score = 9500;
     room.players[1].on_board = true;
     room.turn_index = 1;
+    room.turn_starter_index = 1;
     room.turn_points = 1000;
     room.dice = vec![1, 2];
     room.awaiting_keep = true;
     room.bust_showing = false;
-    room.resolve_rolled_dice(b, Some((a, 1000))).unwrap();
+    with_forced_round_starter(0, || {
+        room.resolve_rolled_dice(b, Some((a, 1000))).unwrap();
+    });
     // Scoring die on an already-over bank burns the points.
     assert_eq!(room.players[0].score, 1000);
     assert_eq!(room.players[1].score, 9500);
@@ -619,11 +680,14 @@ fn steal_overshoot_bust_roll_returns_bank() {
     room.players[1].score = 9500;
     room.players[1].on_board = true;
     room.turn_index = 1;
+    room.turn_starter_index = 1;
     room.turn_points = 1000;
     room.dice = vec![2, 3];
     room.awaiting_keep = true;
     room.bust_showing = false;
-    room.resolve_rolled_dice(b, Some((a, 1000))).unwrap();
+    with_forced_round_starter(0, || {
+        room.resolve_rolled_dice(b, Some((a, 1000))).unwrap();
+    });
     // No scoring die — banker keeps the pending total.
     assert_eq!(room.players[0].score, 2000);
     assert_eq!(room.players[1].score, 9500);
@@ -829,8 +893,10 @@ fn mulligan_resets_each_turn() {
     assert_eq!(room.current_player().unwrap().id, b);
     assert!(!room.mulligan_used);
 
-    with_forced_rolls(vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]], || {
-        room.roll(b, vec![]).unwrap()
+    with_forced_round_starter(0, || {
+        with_forced_rolls(vec![vec![2, 3, 4, 6, 6], vec![2, 2, 3, 4, 6]], || {
+            room.roll(b, vec![]).unwrap()
+        });
     });
     assert!(room.bust_showing);
     assert_eq!(room.current_player().unwrap().id, a);

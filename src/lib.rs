@@ -2,6 +2,7 @@
 
 pub mod bot;
 pub mod game;
+pub mod gamelog;
 pub mod plugin;
 pub mod protocol;
 pub mod report;
