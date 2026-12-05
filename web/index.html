@@ -88,6 +88,10 @@
             Game limit
             <input id="win-score" type="number" min="1" step="1" value="10000" inputmode="numeric" />
           </label>
+          <label class="lobby-field lobby-checkbox">
+            <input id="shuffle-player-order" type="checkbox" />
+            <span>Shuffle player order at start</span>
+          </label>
           <label class="lobby-field">
             Idle forfeit
             <select id="idle-timeout">
@@ -129,6 +133,14 @@
           </div>
         </details>
       </div>
+      <details id="game-log" class="game-log hidden">
+        <summary>
+          Play log
+          <span id="game-log-count" class="game-log-count" aria-hidden="true"></span>
+        </summary>
+        <ol id="game-log-list" class="game-log-list" aria-label="Game history"></ol>
+        <p id="game-log-empty" class="game-log-empty">Plays will appear here as the game goes on.</p>
+      </details>
       <details class="rules">
         <summary>How to play</summary>
         <ul id="rules-list"></ul>

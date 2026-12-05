@@ -1,9 +1,11 @@
 use crate::protocol::{
-    DEFAULT_WIN_SCORE, GameMode, GamePhase, GameView, PendingBankView, PlayerView, invite_path,
+    DEFAULT_WIN_SCORE, GameLogEntry, GameLogKind, GameMode, GamePhase, GameView, PendingBankView,
+    PlayerView, invite_path,
 };
 use crate::scoring::{can_keep_die, has_any_score, has_playable_keep, score_dice, score_held};
 use bevy::prelude::*;
 use rand::RngExt;
+use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -13,6 +15,8 @@ use uuid::Uuid;
 thread_local! {
     /// Test seam: queued hands consumed by `roll_n` before falling back to RNG.
     static FORCED_ROLLS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    /// Test seam: pin who starts a round when `random_active_index` runs.
+    static FORCED_ROUND_STARTER: RefCell<Option<usize>> = const { RefCell::new(None) };
 }
 
 #[derive(Resource, Default)]
@@ -35,6 +39,11 @@ pub struct Room {
     /// `None` disables idle forfeit. Missing field on older rooms stays off.
     #[serde(default)]
     pub idle_timeout_secs: Option<u64>,
+    /// Shuffle seating when the host starts the game.
+    #[serde(default)]
+    pub shuffle_player_order: bool,
+    #[serde(default)]
+    turn_starter_index: usize,
     pub turn_index: usize,
     pub dice: Vec<u8>,
     pub selected: Vec<usize>,
@@ -58,6 +67,10 @@ pub struct Room {
     /// Earliest time (epoch ms) the server should run the acting bot's turn.
     #[serde(default)]
     pub bot_action_at_ms: Option<u64>,
+    #[serde(default)]
+    event_log: Vec<GameLogEntry>,
+    #[serde(default)]
+    log_seq: u64,
 }
 
 fn default_board_threshold() -> u32 {
@@ -135,6 +148,19 @@ pub(crate) fn with_forced_rolls<T>(rolls: Vec<Vec<u8>>, f: impl FnOnce() -> T) -
     f()
 }
 
+#[cfg(test)]
+pub(crate) fn with_forced_round_starter<T>(index: usize, f: impl FnOnce() -> T) -> T {
+    struct ClearOnDrop;
+    impl Drop for ClearOnDrop {
+        fn drop(&mut self) {
+            FORCED_ROUND_STARTER.with(|q| *q.borrow_mut() = None);
+        }
+    }
+    FORCED_ROUND_STARTER.with(|q| *q.borrow_mut() = Some(index));
+    let _clear = ClearOnDrop;
+    f()
+}
+
 pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -196,6 +222,8 @@ impl Room {
             board_threshold: mode.default_board_threshold(),
             win_score: DEFAULT_WIN_SCORE,
             idle_timeout_secs: None,
+            shuffle_player_order: false,
+            turn_starter_index: 0,
             turn_index: 0,
             dice: Vec::new(),
             selected: Vec::new(),
@@ -211,6 +239,43 @@ impl Room {
             action_deadline_ms: None,
             version: 0,
             bot_action_at_ms: None,
+            event_log: Vec::new(),
+            log_seq: 0,
+        }
+    }
+
+    fn player_name(&self, player_id: Uuid) -> String {
+        self.player_index(player_id)
+            .map(|i| self.players[i].name.clone())
+            .unwrap_or_else(|| "Player".into())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_log(
+        &mut self,
+        kind: GameLogKind,
+        player_id: Uuid,
+        dice: &[u8],
+        dice_before: &[u8],
+        points: Option<u32>,
+        total: Option<u32>,
+        note: &str,
+    ) {
+        const MAX: usize = 120;
+        self.log_seq += 1;
+        self.event_log.push(GameLogEntry {
+            seq: self.log_seq,
+            kind,
+            player: self.player_name(player_id),
+            dice: dice.to_vec(),
+            dice_before: dice_before.to_vec(),
+            points,
+            total,
+            note: note.to_string(),
+        });
+        if self.event_log.len() > MAX {
+            let extra = self.event_log.len() - MAX;
+            self.event_log.drain(0..extra);
         }
     }
 
@@ -235,17 +300,53 @@ impl Room {
     }
 
     pub fn next_player_index(&self) -> usize {
+        self.next_player_index_from(self.turn_index)
+    }
+
+    fn next_player_index_from(&self, from: usize) -> usize {
         let n = self.players.len();
         if n == 0 {
             return 0;
         }
         for step in 1..=n {
-            let idx = (self.turn_index + step) % n;
+            let idx = (from + step) % n;
             if !self.players[idx].forfeited {
                 return idx;
             }
         }
-        self.turn_index
+        from
+    }
+
+    fn random_active_index(&self) -> usize {
+        let forced = FORCED_ROUND_STARTER.with(|q| *q.borrow());
+        if let Some(idx) = forced {
+            return idx;
+        }
+        let active: Vec<usize> = self
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.forfeited)
+            .map(|(i, _)| i)
+            .collect();
+        if active.is_empty() {
+            return 0;
+        }
+        let mut rng = rand::rng();
+        active[rng.random_range(0..active.len())]
+    }
+
+    fn shuffle_players(&mut self) {
+        if self.players.len() < 2 {
+            return;
+        }
+        let mut rng = rand::rng();
+        self.players.shuffle(&mut rng);
+    }
+
+    fn begin_new_round(&mut self) {
+        self.turn_index = self.random_active_index();
+        self.turn_starter_index = self.turn_index;
     }
 
     fn active_count(&self) -> usize {
@@ -383,6 +484,7 @@ impl Room {
             win_score: self.win_score,
             dice_count: self.dice_count(),
             idle_timeout_secs: self.idle_timeout_secs,
+            shuffle_player_order: self.shuffle_player_order,
             players: self
                 .players
                 .iter()
@@ -416,6 +518,7 @@ impl Room {
             message: self.status_message.clone(),
             winner_id: self.winner_id,
             action_deadline_ms: self.action_deadline_ms,
+            event_log: self.event_log.clone(),
         }
     }
 
@@ -508,6 +611,7 @@ impl Room {
         idle_timeout_secs: Option<u64>,
         board_threshold: u32,
         win_score: Option<u32>,
+        shuffle_player_order: Option<bool>,
     ) -> Result<(), String> {
         if self.phase != GamePhase::Lobby {
             return Err("Settings can only be changed in the lobby".into());
@@ -537,6 +641,9 @@ impl Room {
         self.board_threshold = board_threshold;
         self.win_score = win_score;
         self.idle_timeout_secs = idle_timeout_secs;
+        if let Some(shuffle) = shuffle_player_order {
+            self.shuffle_player_order = shuffle;
+        }
         let idle = match idle_timeout_secs {
             Some(secs) => format!("idle forfeit after {}", format_duration_secs(secs)),
             None => "idle forfeit off".into(),
@@ -564,14 +671,22 @@ impl Room {
         if self.players.len() < 2 {
             return Err("Need at least 2 players".into());
         }
+        self.event_log.clear();
+        self.log_seq = 0;
         self.phase = GamePhase::Playing;
-        self.turn_index = 0;
+        if self.shuffle_player_order {
+            self.shuffle_players();
+        }
+        self.begin_new_round();
         self.reset_turn_state();
         self.set_action_deadline();
         let name = self
             .current_player()
             .map(|p| p.name.clone())
             .unwrap_or_default();
+        if let Some(p) = self.current_player() {
+            self.record_log(GameLogKind::GameStarted, p.id, &[], &[], None, None, "");
+        }
         self.status_message = format!("{name}'s turn — {}", self.turn_hint(false));
         Ok(())
     }
@@ -590,7 +705,15 @@ impl Room {
     fn begin_next_turn(&mut self, keep_dice: bool) {
         self.pending_bank = None;
         self.phase = GamePhase::Playing;
-        self.turn_index = self.next_player_index();
+        let next_in_order = self.next_player_index();
+        if next_in_order == self.turn_starter_index && self.active_count() > 1 {
+            self.begin_new_round();
+            if let Some(p) = self.current_player() {
+                self.record_log(GameLogKind::NewRound, p.id, &[], &[], None, None, "");
+            }
+        } else {
+            self.turn_index = next_in_order;
+        }
         self.mulligan_used = false;
         self.mulligan_discarded = None;
         if keep_dice {
@@ -632,6 +755,16 @@ impl Room {
         let discarded = self.dice.clone();
         self.mulligan_used = true;
         self.dice = roll_n(self.dice_count());
+        let rerolled = self.dice.clone();
+        self.record_log(
+            GameLogKind::Mulligan,
+            player_id,
+            &rerolled,
+            &discarded,
+            None,
+            None,
+            "",
+        );
         self.selected.clear();
         self.awaiting_keep = true;
         self.bust_showing = false;
@@ -723,6 +856,8 @@ impl Room {
 
         self.mulligan_discarded = None;
         self.dice = roll_n(count);
+        let rolled = self.dice.clone();
+        self.record_log(GameLogKind::Roll, player_id, &rolled, &[], None, None, "");
         self.selected.clear();
         self.awaiting_keep = true;
         self.steal_leftover = 0;
@@ -778,6 +913,20 @@ impl Room {
                     format!("{name} busted.")
                 };
             }
+            let dice = room.dice.clone();
+            let bust_id = room.current_player().map(|p| p.id).unwrap_or(player_id);
+            let note = if overshoot {
+                if steal_from.is_some() {
+                    "steal"
+                } else {
+                    "over"
+                }
+            } else if steal_from.is_some() {
+                "steal"
+            } else {
+                ""
+            };
+            room.record_log(GameLogKind::Bust, bust_id, &dice, &[], None, None, note);
             room.turn_points = 0;
             room.begin_next_turn(true);
         };
@@ -807,6 +956,16 @@ impl Room {
             } else {
                 format!("{name} rolled {kind} and wins automatically!")
             };
+            let winning_dice = self.dice.clone();
+            self.record_log(
+                GameLogKind::Win,
+                player_id,
+                &winning_dice,
+                &[],
+                None,
+                None,
+                kind,
+            );
             return Ok(());
         }
 
@@ -883,6 +1042,16 @@ impl Room {
                 .unwrap_or_default();
             let kind = of_a_kind_win_label(self.mode);
             self.status_message = format!("{name} rolled {kind} and wins automatically!");
+            let winning_dice = self.dice.clone();
+            self.record_log(
+                GameLogKind::Win,
+                player_id,
+                &winning_dice,
+                &[],
+                None,
+                None,
+                kind,
+            );
             return Ok(());
         }
 
@@ -901,11 +1070,29 @@ impl Room {
                 "Hot dice! Turn total {} — roll all {n} again or bank",
                 format_points(self.turn_points)
             );
+            self.record_log(
+                GameLogKind::HotDice,
+                player_id,
+                &[],
+                &[],
+                Some(outcome.points),
+                Some(self.turn_points),
+                "",
+            );
         } else {
             self.status_message = format!(
                 "Kept for {} — turn total {}. Roll remaining or bank.",
                 format_points(outcome.points),
                 format_points(self.turn_points)
+            );
+            self.record_log(
+                GameLogKind::Keep,
+                player_id,
+                &[],
+                &[],
+                Some(outcome.points),
+                Some(self.turn_points),
+                "",
             );
         }
         self.set_action_deadline();
@@ -972,6 +1159,15 @@ impl Room {
             player.on_board = true;
             self.status_message =
                 format!("{} is on the board with {}!", name, format_points(points));
+            self.record_log(
+                GameLogKind::OnBoard,
+                player_id,
+                &[],
+                &[],
+                Some(points),
+                Some(points),
+                "",
+            );
             self.begin_next_turn(false);
             return Ok(());
         }
@@ -988,6 +1184,15 @@ impl Room {
                 "{} hits exactly {} and wins!",
                 name,
                 format_points(win_score)
+            );
+            self.record_log(
+                GameLogKind::Win,
+                player_id,
+                &[],
+                &[],
+                Some(points),
+                Some(win_score),
+                "exact",
             );
             return Ok(());
         }
@@ -1006,16 +1211,37 @@ impl Room {
                 name,
                 format_points(points)
             );
+            self.record_log(
+                GameLogKind::StealOffer,
+                player_id,
+                &[],
+                &[],
+                Some(points),
+                None,
+                &next_name,
+            );
             self.set_action_deadline();
             Ok(())
         } else {
-            let player = self.current_player_mut().unwrap();
-            player.score += points;
+            let new_score = {
+                let player = self.current_player_mut().unwrap();
+                player.score += points;
+                player.score
+            };
             self.status_message = format!(
                 "{} banks {}. Score: {}",
                 name,
                 format_points(points),
-                format_points(player.score)
+                format_points(new_score)
+            );
+            self.record_log(
+                GameLogKind::Bank,
+                player_id,
+                &[],
+                &[],
+                Some(points),
+                Some(new_score),
+                "",
             );
             self.begin_next_turn(false);
             Ok(())
@@ -1032,6 +1258,15 @@ impl Room {
             return Err("Only the next player can decline".into());
         }
 
+        self.record_log(
+            GameLogKind::StealDecline,
+            player_id,
+            &[],
+            &[],
+            None,
+            None,
+            "",
+        );
         self.apply_pending_bank();
         self.begin_next_turn(false);
         Ok(())
@@ -1061,10 +1296,29 @@ impl Room {
         self.steal_leftover = 0;
         self.selected.clear();
 
+        self.record_log(
+            GameLogKind::Steal,
+            player_id,
+            &[],
+            &[],
+            Some(pending.points),
+            Some(self.turn_points),
+            "",
+        );
         // Always roll leftover dice — including sacrificial overshoot steals.
         // resolve_rolled_dice burns the bank only when the roll scores; a bust
         // returns the pending points to the banker.
         self.dice = roll_n(pending.leftover);
+        let rolled = self.dice.clone();
+        self.record_log(
+            GameLogKind::Roll,
+            player_id,
+            &rolled,
+            &[],
+            None,
+            None,
+            "steal",
+        );
         self.awaiting_keep = true;
         self.bust_showing = false;
         self.resolve_rolled_dice(player_id, Some((pending.player_id, pending.points)))
@@ -1125,6 +1379,16 @@ impl Room {
             ),
             None => "Host ended the game. No winner.".into(),
         };
+        let note = self
+            .winner_id
+            .and_then(|id| {
+                self.players
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.name.clone())
+            })
+            .unwrap_or_default();
+        self.record_log(GameLogKind::EndGame, player_id, &[], &[], None, None, &note);
         Ok(())
     }
 
@@ -1139,7 +1403,10 @@ impl Room {
         }
         self.winner_id = None;
         self.pending_bank = None;
+        self.event_log.clear();
+        self.log_seq = 0;
         self.phase = GamePhase::Lobby;
+        self.turn_starter_index = 0;
         self.turn_index = 0;
         self.reset_turn_state();
         self.clear_action_deadline();
@@ -1169,6 +1436,12 @@ impl Room {
         {
             self.host_id = next.id;
         }
+
+        let note = match cause {
+            ForfeitCause::Manual => "manual",
+            ForfeitCause::Timeout => "timeout",
+        };
+        self.record_log(GameLogKind::Forfeit, player_id, &[], &[], None, None, note);
 
         let reason = match cause {
             ForfeitCause::Manual => format!("{name} forfeited."),
