@@ -1,13 +1,28 @@
-FROM rust:alpine AS builder
+# syntax=docker/dockerfile:1
 
-RUN apk add --no-cache ca-certificates
+FROM rust:alpine AS chef
+RUN apk add --no-cache ca-certificates \
+    && cargo install cargo-chef --version 0.1.71 --locked
+WORKDIR /app
 
+FROM chef AS planner
+COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
+COPY src ./src
+RUN cargo chef prepare --recipe-path recipe.json
+
+FROM chef AS builder
 WORKDIR /app
 COPY rust-toolchain.toml ./
 RUN rustup show
+COPY --from=planner /app/recipe.json recipe.json
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    cargo chef cook --release --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
-RUN cargo build --release \
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
+    cargo build --release \
     && cargo rustc --release --bin bones -- -C target-feature=+crt-static
 COPY web ./web
 
