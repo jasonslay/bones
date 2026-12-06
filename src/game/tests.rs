@@ -279,7 +279,7 @@ fn bust_keeps_dice_on_the_table() {
 }
 
 #[test]
-fn bust_ending_lap_starts_new_round_without_bust_dice() {
+fn bust_ending_lap_passes_to_game_opener() {
     let mut room = room_with_two();
     let a = room.players[0].id;
     room.turn_index = 1;
@@ -290,13 +290,11 @@ fn bust_ending_lap_starts_new_round_without_bust_dice() {
     room.status_message = format!("{} busted.", room.players[1].name);
     room.begin_next_turn(true);
     assert_eq!(room.current_player().unwrap().id, a);
-    assert!(room.dice.is_empty());
-    assert!(!room.bust_showing);
-    assert!(room.status_message.contains(&room.players[0].name));
+    assert_eq!(room.turn_starter_index, 0);
+    assert_eq!(room.dice, vec![4]);
+    assert!(room.bust_showing);
     let view = room.view_for(a);
-    assert_eq!(view.you_are, a);
-    assert!(!view.bust);
-    assert!(view.dice.is_empty());
+    assert!(view.bust);
 }
 
 #[test]

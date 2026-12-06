@@ -742,14 +742,11 @@ impl Room {
         self.pending_bank = None;
         self.phase = GamePhase::Playing;
         let next_in_order = self.next_player_index();
-        let mut keep_dice = keep_dice;
         if next_in_order == self.turn_starter_index && self.active_count() > 1 {
             self.turn_index = self.turn_starter_index;
             if let Some(p) = self.current_player() {
                 self.record_log(GameLogKind::NewRound, p.id, &[], &[], None, None, "");
             }
-            // Bust dice belong to the ending lap; the opener starts fresh.
-            keep_dice = false;
         } else {
             self.turn_index = next_in_order;
         }
