@@ -33,7 +33,7 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 
 Protect **`bones.jtslay.com/admin*`** in Cloudflare Zero Trust with an email (or other) allow policy. Access injects the JWT header; the server verifies signature, `aud`, and that the JWT email matches `BONES_ADMIN_EMAIL`.
 
-The production **scratch** image ships `/etc/ssl/certs/ca-certificates.crt` and sets `SSL_CERT_FILE` so outbound HTTPS (Pushover, Cloudflare Access cert fetch) uses that CA bundle via `reqwest`.
+The production **scratch** image ships `/etc/ssl/certs/ca-certificates.crt` and sets `SSL_CERT_FILE`; reqwest’s rustls platform verifier loads roots from that file (no extra TLS wiring in app code).
 | `BONES_BOT_DELAY_MS` | `900` | Pause between bot actions (server-side) so turns are visible in the UI |
 
 ## Develop

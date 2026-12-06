@@ -40,7 +40,7 @@ impl Pushover {
                 return None;
             }
         };
-        let http = match crate::tls_client::build_http_client() {
+        let http = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
             Ok(client) => client,
             Err(err) => {
                 tracing::warn!("bug reports disabled: pushover HTTP client: {err}");
