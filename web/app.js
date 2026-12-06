@@ -699,6 +699,9 @@ function renderGameLog(g) {
   if (inLobby) return;
 
   const entries = Array.isArray(g.event_log) ? g.event_log : [];
+  const ordered = [...entries].sort(
+    (a, b) => Number(b.seq || 0) - Number(a.seq || 0),
+  );
   if (count) {
     count.textContent = entries.length ? `(${entries.length})` : "";
   }
@@ -706,18 +709,17 @@ function renderGameLog(g) {
     empty.classList.toggle("hidden", entries.length > 0);
   }
 
-  const lastSeq = entries.length ? Number(entries[entries.length - 1].seq) : 0;
-  const prevSeq = Number(list.dataset.lastSeq || 0);
+  const lastSeq = ordered.length ? Number(ordered[0].seq) : 0;
   const wasOpen = panel.open;
-  const shouldStick =
-    wasOpen && list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+  const scrollTopBefore = list.scrollTop;
+  const atTop = list.scrollTop <= 48;
 
-  if (Number(list.dataset.lastSeq) === lastSeq && list.childElementCount === entries.length) {
+  if (Number(list.dataset.lastSeq) === lastSeq && list.childElementCount === ordered.length) {
     return;
   }
 
   list.replaceChildren(
-    ...entries.map((entry) => {
+    ...ordered.map((entry) => {
       const li = document.createElement("li");
       li.className = `log-entry log-${entry.kind || "play"}`;
       li.dataset.seq = String(entry.seq || "");
@@ -766,9 +768,9 @@ function renderGameLog(g) {
   );
 
   list.dataset.lastSeq = String(lastSeq);
-  if (wasOpen && (shouldStick || lastSeq > prevSeq)) {
+  if (wasOpen) {
     requestAnimationFrame(() => {
-      list.scrollTop = list.scrollHeight;
+      list.scrollTop = atTop ? 0 : scrollTopBefore;
     });
   }
 }
