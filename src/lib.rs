@@ -17,7 +17,7 @@ use plugin::BonesGamePlugin;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
-use store::StoreEvent;
+use store::{StoreEvent, StoreRef};
 
 pub fn run() {
     tracing_subscriber::fmt()
@@ -33,8 +33,10 @@ pub fn run() {
         .expect("tokio runtime");
     let handle = rt.handle().clone();
 
-    let store = match std::env::var("VALKEY_URL") {
-        Ok(url) if !url.is_empty() => Some(rt.block_on(store::connect_with_retry(&url, handle))),
+    let store: Option<StoreRef> = match std::env::var("VALKEY_URL") {
+        Ok(url) if !url.is_empty() => {
+            Some(rt.block_on(store::connect_with_retry(&url, handle)).into())
+        }
         _ => {
             tracing::warn!("VALKEY_URL unset; rooms stay in memory on this process");
             None
