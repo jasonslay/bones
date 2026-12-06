@@ -1,5 +1,6 @@
 //! Bones game server library.
 
+pub mod admin;
 pub mod bot;
 pub mod game;
 pub mod gamelog;

@@ -65,6 +65,7 @@ pub struct NetChannels {
     pub bevy_tick_ms: Arc<AtomicU64>,
     pub wake: Wake,
     pub log_lookups: Arc<Mutex<Vec<crate::gamelog::LogLookup>>>,
+    pub admin_queue: crate::admin::AdminQueue,
 }
 
 impl NetChannels {
@@ -83,6 +84,7 @@ impl NetChannels {
                 .lock()
                 .ok()
                 .is_some_and(|q| !q.is_empty())
+            || self.admin_queue.has_pending()
     }
 }
 
@@ -184,6 +186,7 @@ fn lookup_room_log(
 
 fn process_net_commands(world: &mut World) {
     let channels = world.resource::<NetChannels>().clone();
+    crate::admin::drain_admin_ops(world, &channels.admin_queue);
     apply_remote_events(world, &channels);
     pull_store_updates(world, &channels);
 
