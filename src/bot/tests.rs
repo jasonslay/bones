@@ -213,11 +213,13 @@ fn bot_recovery_advances_after_forced_illegal_bank() {
     };
     assert!(apply(&mut room, bot_id, illegal).is_err());
     assert!(act(&mut room, bot_id));
-    assert!(
-        matches!(decide(&room, bot_id), Some(BotAction::Roll { .. }) | None)
-            || room.current_player().unwrap().id != bot_id,
-        "recovery should move to a legal roll or advance the turn"
-    );
+    if room.current_player().is_some_and(|p| p.id == bot_id) {
+        let action = decide(&room, bot_id).expect("acting bot should have a decision");
+        assert!(
+            apply(&mut room, bot_id, action.clone()).is_ok(),
+            "recovery should leave a legal decision, got {action:?}"
+        );
+    }
 }
 
 #[test]

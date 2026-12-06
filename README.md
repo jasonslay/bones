@@ -29,9 +29,9 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 | `PUSHOVER_API_TOKEN` / `PUSHOVER_USER_KEY` | *(unset)* | Optional in-game bug reports via Pushover |
 | `BONES_CF_ACCESS_TEAM` | *(unset)* | Cloudflare One team name (e.g. `acme` → `https://acme.cloudflareaccess.com`). With `BONES_CF_ACCESS_AUD`, enables `/admin` and validates `Cf-Access-Jwt-Assertion`. |
 | `BONES_CF_ACCESS_AUD` | *(unset)* | Application Audience (AUD) tag from the Cloudflare Access app that protects `/admin*`. |
-| `BONES_ADMIN_EMAIL` | `jason@jtslay.com` | After JWT validation, only this email may use admin (defense in depth beside the Access policy). |
+| `BONES_ADMIN_EMAIL` | *(required with CF Access vars)* | After JWT validation, only this email may use admin (defense in depth beside the Access policy). |
 
-Protect **`bones.jtslay.com/admin*`** in Cloudflare Zero Trust (Allow: `jason@jtslay.com`). Access injects the JWT header; the server verifies signature, `aud`, and email.
+Protect **`bones.jtslay.com/admin*`** in Cloudflare Zero Trust with an email (or other) allow policy. Access injects the JWT header; the server verifies signature, `aud`, and that the JWT email matches `BONES_ADMIN_EMAIL`.
 | `BONES_BOT_DELAY_MS` | `900` | Pause between bot actions (server-side) so turns are visible in the UI |
 
 ## Develop

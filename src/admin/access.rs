@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 const JWT_HEADER: &str = "cf-access-jwt-assertion";
 const CERTS_TTL: Duration = Duration::from_secs(3600);
-const DEFAULT_ADMIN_EMAIL: &str = "jason@jtslay.com";
 
 #[derive(Clone)]
 pub struct CfAccessConfig {
@@ -49,12 +48,8 @@ impl CfAccessConfig {
     pub fn from_env() -> Option<Self> {
         let aud = env_nonempty("BONES_CF_ACCESS_AUD")?;
         let team = env_nonempty("BONES_CF_ACCESS_TEAM")?;
+        let allowed_email = env_nonempty("BONES_ADMIN_EMAIL")?;
         let issuer = team_domain(&team);
-        let allowed_email = std::env::var("BONES_ADMIN_EMAIL")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| DEFAULT_ADMIN_EMAIL.to_string());
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()
