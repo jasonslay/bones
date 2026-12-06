@@ -1,5 +1,36 @@
 const $ = (id) => document.getElementById(id);
 
+function adminConfig() {
+  try {
+    const el = document.getElementById("bones-admin-config");
+    return el ? JSON.parse(el.textContent) : {};
+  } catch {
+    return {};
+  }
+}
+
+function adminTimeZone() {
+  const tz = adminConfig().timeZone;
+  if (!tz || typeof tz !== "string") return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: tz });
+    return tz;
+  } catch {
+    return "UTC";
+  }
+}
+
+function formatAdminTime(date = new Date()) {
+  return date.toLocaleTimeString("en-GB", {
+    timeZone: adminTimeZone(),
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    timeZoneName: "short",
+  });
+}
+
 async function api(path) {
   const res = await fetch(path, { credentials: "same-origin" });
   if (res.status === 401) throw new Error("unauthorized");
@@ -111,7 +142,7 @@ async function refresh() {
       $("detail").classList.add("hidden");
       $("detail-hint").classList.remove("hidden");
     }
-    $("status").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    $("status").textContent = `Updated ${formatAdminTime()}`;
   } catch (err) {
     $("status").textContent =
       err.message === "unauthorized"

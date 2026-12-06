@@ -279,6 +279,25 @@ fn bust_keeps_dice_on_the_table() {
 }
 
 #[test]
+fn bust_ending_lap_passes_to_game_opener() {
+    let mut room = room_with_two();
+    let a = room.players[0].id;
+    room.turn_index = 1;
+    room.turn_starter_index = 0;
+    room.dice = vec![4];
+    room.awaiting_keep = true;
+    room.turn_points = 0;
+    room.status_message = format!("{} busted.", room.players[1].name);
+    room.begin_next_turn(true);
+    assert_eq!(room.current_player().unwrap().id, a);
+    assert_eq!(room.turn_starter_index, 0);
+    assert_eq!(room.dice, vec![4]);
+    assert!(room.bust_showing);
+    let view = room.view_for(a);
+    assert!(view.bust);
+}
+
+#[test]
 fn invite_path_includes_code() {
     let room = Room::new("ABC12".into(), player("Host"));
     assert_eq!(room.view_for(room.host_id).invite_path, "/g/ABC12");
@@ -354,13 +373,13 @@ fn room_with_three() -> Room {
 }
 
 #[test]
-fn lap_complete_randomizes_next_round_starter() {
+fn lap_complete_returns_to_game_opener() {
     let mut room = room_with_three();
     room.turn_index = 2;
     room.turn_starter_index = 0;
-    with_forced_round_starter(1, || room.begin_next_turn(false));
-    assert_eq!(room.turn_index, 1);
-    assert_eq!(room.turn_starter_index, 1);
+    room.begin_next_turn(false);
+    assert_eq!(room.turn_index, 0);
+    assert_eq!(room.turn_starter_index, 0);
 }
 
 #[test]

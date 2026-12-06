@@ -625,7 +625,7 @@ function logEntryLabel(entry) {
     case "game_started":
       return `${name} starts the game`;
     case "new_round":
-      return `New round — ${name} goes first`;
+      return `New round — ${name} opens`;
     case "roll":
       return entry.note === "steal" ? `${name} rolled on a steal` : `${name} rolled`;
     case "mulligan":
@@ -778,7 +778,7 @@ function rulesForGame(g) {
   const idle = idleForfeitRule(g.idle_timeout_secs);
   const limit = formatScore(winScore(g));
   const sharedTail = [
-    "Each round, a random player starts — play still goes around the table in seat order",
+    "Seat order and who opens each round are set when the game starts (shuffle optional); play goes around the table in that order",
     "Not on the board yet? A blank opening roll gets one automatic mulligan re-roll that turn",
     `First to <strong>exactly ${limit}</strong> wins`,
     `On the board? You can always steal leftover dice — even if it would go over ${limit} (roll a scoring die to bust and burn the points; otherwise they keep the bank)`,

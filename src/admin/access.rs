@@ -7,12 +7,15 @@ use std::time::{Duration, Instant};
 
 const JWT_HEADER: &str = "cf-access-jwt-assertion";
 const CERTS_TTL: Duration = Duration::from_secs(3600);
+const DEFAULT_ADMIN_DISPLAY_TIMEZONE: &str = "America/Denver";
 
 #[derive(Clone)]
 pub struct CfAccessConfig {
     issuer: String,
     aud: String,
     allowed_email: String,
+    /// IANA timezone for admin “Updated” clock (from `BONES_ADMIN_TIMEZONE`).
+    pub display_timezone: String,
     certs_url: String,
     http: reqwest::Client,
     cache: Arc<Mutex<KeyCache>>,
@@ -65,6 +68,7 @@ impl CfAccessConfig {
             issuer,
             aud,
             allowed_email,
+            display_timezone: admin_display_timezone_from_env(),
             http,
             cache: Arc::new(Mutex::new(KeyCache::default())),
         })
@@ -156,6 +160,16 @@ fn jwt_from_headers(headers: &HeaderMap) -> Option<&str> {
         .filter(|s| !s.is_empty())
 }
 
+fn admin_display_timezone_from_env() -> String {
+    admin_display_timezone(env_nonempty("BONES_ADMIN_TIMEZONE"))
+}
+
+fn admin_display_timezone(raw: Option<String>) -> String {
+    raw.map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_ADMIN_DISPLAY_TIMEZONE.to_string())
+}
+
 fn env_nonempty(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
@@ -193,6 +207,16 @@ mod tests {
             team_domain("https://acme.cloudflareaccess.com"),
             "https://acme.cloudflareaccess.com"
         );
+    }
+
+    #[test]
+    fn admin_display_timezone_defaults_and_parses() {
+        assert_eq!(admin_display_timezone(None), "America/Denver");
+        assert_eq!(
+            admin_display_timezone(Some("Europe/London".into())),
+            "Europe/London"
+        );
+        assert_eq!(admin_display_timezone(Some("  ".into())), "America/Denver");
     }
 
     #[test]
