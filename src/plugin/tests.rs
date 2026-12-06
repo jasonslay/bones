@@ -1,6 +1,7 @@
 use super::*;
 use crate::game::with_forced_round_starter;
 use crate::server::new_channels;
+use crate::store::MemoryStoreHandle;
 use tokio::sync::mpsc;
 
 fn bind(channels: &NetChannels, id: Uuid) -> mpsc::UnboundedReceiver<ServerMessage> {
@@ -24,6 +25,16 @@ fn setup() -> (App, NetChannels) {
         .insert_resource(channels.clone())
         .add_plugins(BonesGamePlugin);
     (app, channels)
+}
+
+fn setup_with_lagging_store() -> (App, NetChannels, MemoryStoreHandle) {
+    let (store, handle) = MemoryStoreHandle::new();
+    let channels = new_channels(Some(store));
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins)
+        .insert_resource(channels.clone())
+        .add_plugins(BonesGamePlugin);
+    (app, channels, handle)
 }
 
 fn push(channels: &NetChannels, player_id: Uuid, msg: ClientMessage) {
@@ -225,6 +236,68 @@ fn guest_receives_live_state_when_host_plays() {
     assert!(
         !view.dice.is_empty() || view.bust,
         "guest should see the rolled dice"
+    );
+}
+
+/// After `game_created`, the web client sends `sync` immediately. If Valkey has not
+/// caught up yet, `load_store_room` would see a miss and delete the in-memory room;
+/// `resync_player` must still answer from the local table.
+#[test]
+fn sync_after_create_survives_lagging_valkey_read() {
+    let (mut app, channels, store) = setup_with_lagging_store();
+    let host = Uuid::new_v4();
+    let seat_key = Uuid::new_v4();
+    let mut rx = bind(&channels, host);
+
+    push(
+        &channels,
+        host,
+        ClientMessage::CreateGame {
+            name: "Host".into(),
+            seat_key,
+        },
+    );
+    app.update();
+    let created = take(&mut rx);
+    let code = created
+        .iter()
+        .find_map(|m| match m {
+            ServerMessage::GameCreated { code, .. } => Some(code.clone()),
+            _ => None,
+        })
+        .expect("game_created");
+    assert!(
+        created.iter().any(|m| matches!(m, ServerMessage::State(_))),
+        "create should broadcast lobby state"
+    );
+
+    store.lag_read_for(&code);
+    assert!(
+        app.world()
+            .resource::<GameRooms>()
+            .by_code
+            .contains_key(&code),
+        "local room must exist before sync"
+    );
+
+    let _ = take(&mut rx);
+    push(&channels, host, ClientMessage::Sync);
+    app.update();
+
+    let synced = take(&mut rx);
+    assert!(
+        synced.iter().any(|m| matches!(
+            m,
+            ServerMessage::State(view) if view.code == code && view.you_are == host
+        )),
+        "sync must still send lobby state when valkey read lags"
+    );
+    assert!(
+        app.world()
+            .resource::<GameRooms>()
+            .by_code
+            .contains_key(&code),
+        "sync must not delete the local room on a valkey miss"
     );
 }
 

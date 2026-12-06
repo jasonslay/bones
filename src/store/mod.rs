@@ -16,6 +16,120 @@ use valkey::{ErrorKind, Script, cmd};
 const ROOM_TTL_SECS: u64 = 3_600;
 const CHANNEL: &str = "bones:rooms";
 
+#[cfg(test)]
+mod memory;
+#[cfg(test)]
+pub use memory::MemoryStoreHandle;
+
+#[derive(Clone)]
+pub enum StoreRef {
+    Valkey(Store),
+    #[cfg(test)]
+    Memory(std::sync::Arc<std::sync::Mutex<memory::MemoryStore>>),
+}
+
+impl From<Store> for StoreRef {
+    fn from(store: Store) -> Self {
+        Self::Valkey(store)
+    }
+}
+
+impl StoreRef {
+    pub fn get(&self, code: &str) -> Result<Option<Room>, String> {
+        match self {
+            Self::Valkey(store) => store.get(code),
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_get(inner, code),
+        }
+    }
+
+    pub fn create(&self, room: &Room) -> Result<bool, String> {
+        match self {
+            Self::Valkey(store) => store.create(room),
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_create(inner, room),
+        }
+    }
+
+    pub fn update(&self, room: &mut Room) -> Result<bool, String> {
+        match self {
+            Self::Valkey(store) => store.update(room),
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_update(inner, room),
+        }
+    }
+
+    pub fn delete(&self, code: &str) -> Result<(), String> {
+        match self {
+            Self::Valkey(store) => store.delete(code),
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_delete(inner, code),
+        }
+    }
+
+    pub fn get_seat(&self, seat_key: Uuid) -> Result<Option<String>, String> {
+        match self {
+            Self::Valkey(store) => store.get_seat(seat_key),
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_get_seat(inner, seat_key),
+        }
+    }
+
+    pub fn set_seat(&self, seat_key: Uuid, code: &str) -> Result<(), String> {
+        match self {
+            Self::Valkey(store) => store.set_seat(seat_key, code),
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_set_seat(inner, seat_key, code),
+        }
+    }
+
+    pub fn del_seat(&self, seat_key: Uuid) -> Result<(), String> {
+        match self {
+            Self::Valkey(store) => store.del_seat(seat_key),
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_del_seat(inner, seat_key),
+        }
+    }
+
+    pub fn scan_all(&self) -> Result<Vec<Room>, String> {
+        match self {
+            Self::Valkey(store) => store.scan_all(),
+            #[cfg(test)]
+            Self::Memory(_) => Ok(Vec::new()),
+        }
+    }
+
+    pub async fn ping_async(&self) -> ValkeyResult<()> {
+        match self {
+            Self::Valkey(store) => store.ping_async().await,
+            #[cfg(test)]
+            Self::Memory(_) => Ok(()),
+        }
+    }
+
+    pub async fn room_async(&self, code: &str) -> ValkeyResult<Option<Room>> {
+        match self {
+            Self::Valkey(store) => store.room_async(code).await,
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_get(inner, code)
+                .map_err(|e| ValkeyError::from((ErrorKind::Client, "memory store", e))),
+        }
+    }
+
+    pub async fn subscribe(
+        &self,
+        channels: NetChannels,
+        shutdown: watch::Receiver<bool>,
+        ready: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> ValkeyResult<()> {
+        match self {
+            Self::Valkey(store) => store.subscribe(channels, shutdown, ready).await,
+            #[cfg(test)]
+            Self::Memory(_) => Ok(()),
+        }
+    }
+}
+
 // Valkey Lua scripts use `redis.call` (compatibility API).
 const SAVE_LUA: &str = r#"
 if ARGV[2] == 'new' then

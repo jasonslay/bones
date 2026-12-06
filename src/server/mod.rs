@@ -31,7 +31,7 @@ pub struct AppState {
     pub admin: Option<crate::admin::CfAccessConfig>,
 }
 
-pub fn new_channels(store: Option<crate::store::Store>) -> NetChannels {
+pub fn new_channels(store: Option<crate::store::StoreRef>) -> NetChannels {
     let (shutdown, _) = watch::channel(false);
     NetChannels {
         commands: Arc::new(Mutex::new(Vec::new())),

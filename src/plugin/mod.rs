@@ -1,6 +1,6 @@
 use crate::game::{GameRooms, Player, Room, generate_code};
 use crate::protocol::{ClientMessage, GamePhase, ServerMessage, invite_path};
-use crate::store::{Store, StoreEvent};
+use crate::store::{StoreEvent, StoreRef};
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -61,7 +61,7 @@ pub struct NetChannels {
     pub disconnects: Arc<Mutex<Vec<Uuid>>>,
     pub remote_events: Arc<Mutex<Vec<StoreEvent>>>,
     pub shutdown: watch::Sender<bool>,
-    pub store: Option<Store>,
+    pub store: Option<StoreRef>,
     pub bevy_tick_ms: Arc<AtomicU64>,
     pub wake: Wake,
     pub log_lookups: Arc<Mutex<Vec<crate::gamelog::LogLookup>>>,
@@ -690,7 +690,11 @@ fn delete_local_room(world: &mut World, code: &str) {
     }
 }
 
-fn load_store_room(world: &mut World, store: &Store, code: &str) -> Result<Option<Entity>, String> {
+fn load_store_room(
+    world: &mut World,
+    store: &StoreRef,
+    code: &str,
+) -> Result<Option<Entity>, String> {
     match store.get(code)? {
         Some(room) => Ok(Some(upsert_room(world, room))),
         None => {
@@ -796,7 +800,8 @@ fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
     let Some(code) = player_room_code(channels, player_id) else {
         return;
     };
-    if let Some(store) = &channels.store {
+    let has_local = world.resource::<GameRooms>().by_code.contains_key(&code);
+    if !has_local && let Some(store) = &channels.store {
         match load_store_room(world, store, &code) {
             Ok(Some(_)) => {}
             Ok(None) | Err(_) => return,

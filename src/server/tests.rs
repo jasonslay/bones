@@ -1,6 +1,6 @@
 use super::*;
 use crate::game;
-use crate::store::Store;
+use crate::store::{Store, StoreRef};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ fn fresh_state(web_dir: PathBuf) -> AppState {
 }
 
 fn state_with_store(web_dir: PathBuf, store: Option<Store>) -> AppState {
-    let channels = new_channels(store);
+    let channels = new_channels(store.map(StoreRef::from));
     channels
         .bevy_tick_ms
         .store(game::now_ms(), Ordering::Relaxed);

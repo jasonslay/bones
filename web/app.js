@@ -260,7 +260,12 @@ function connect() {
         console.error(e);
         return;
       }
-      onServer(msg);
+      try {
+        onServer(msg);
+      } catch (e) {
+        console.error(e);
+        toast("Something went wrong updating the table — try refresh");
+      }
       if (msg.type === "welcome") succeed(ws);
     });
     ws.addEventListener("close", () => {
@@ -1162,12 +1167,14 @@ function updateTurnScore(g) {
 }
 
 function diceSelectable(g) {
+  const dice = g?.dice;
   return (
-    g.you_can_act &&
+    g?.you_can_act &&
     g.phase === "playing" &&
     g.awaiting_keep &&
     !g.bust &&
-    g.dice.length > 0
+    Array.isArray(dice) &&
+    dice.length > 0
   );
 }
 
@@ -1213,7 +1220,9 @@ function maybeAnnounceMulligan(g) {
 }
 
 function renderDice(g) {
+  if (!g) return;
   const root = $("dice");
+  if (!root) return;
   const flashKey = mulliganFlashKey(g);
   const flashing =
     flashKey &&
