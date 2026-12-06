@@ -154,7 +154,20 @@ tbody tr.selected {
   margin-right: 0.35rem;
 }
 
-.dice {
-  font-variant-numeric: tabular-nums;
+.log-entry .log-dice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+
+.log-entry .log-muted {
+  font-size: 0.85rem;
   color: var(--ivory-dim);
+}
+
+.log-entry .log-arrow {
+  color: var(--gold);
+  font-size: 0.85rem;
 }
