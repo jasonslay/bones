@@ -1,5 +1,17 @@
 const $ = (id) => document.getElementById(id);
 
+const ADMIN_TIME_ZONE = "America/Denver";
+
+function formatAdminTime(date = new Date()) {
+  return date.toLocaleTimeString("en-GB", {
+    timeZone: ADMIN_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
 async function api(path) {
   const res = await fetch(path, { credentials: "same-origin" });
   if (res.status === 401) throw new Error("unauthorized");
@@ -111,7 +123,7 @@ async function refresh() {
       $("detail").classList.add("hidden");
       $("detail-hint").classList.remove("hidden");
     }
-    $("status").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+    $("status").textContent = `Updated ${formatAdminTime()} MT`;
   } catch (err) {
     $("status").textContent =
       err.message === "unauthorized"
