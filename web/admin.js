@@ -70,6 +70,17 @@ function renderLog(entries) {
   return `<ul class="log-list">${items}</ul>`;
 }
 
+/** Room detail JSON flattens summary fields at the top level (see RoomDetail in Rust). */
+function roomDetailMeta(d) {
+  const s = d?.summary;
+  return {
+    code: d?.code ?? s?.code ?? "",
+    phase: String(d?.phase ?? s?.phase ?? ""),
+    mode: String(d?.mode ?? s?.mode ?? ""),
+    status: d?.message || d?.status || s?.status || "",
+  };
+}
+
 function escapeHtml(s) {
   return String(s)
     .replace(/&/g, "&amp;")
@@ -113,15 +124,16 @@ async function selectRoom(code) {
   el.innerHTML = "<p class='muted'>Loading…</p>";
   try {
     const d = await api(`/admin/api/rooms/${encodeURIComponent(code)}`);
-    const players = (d.players || [])
+    const meta = roomDetailMeta(d);
+    const players = (Array.isArray(d.players) ? d.players : [])
       .map(
         (p) =>
           `<li>${escapeHtml(p.name)} — ${p.score}${p.on_board ? " on" : " off"}${p.host ? " host" : ""}${p.is_bot ? " bot" : ""}${!p.connected ? " away" : ""}${p.forfeited ? " out" : ""}</li>`,
       )
       .join("");
     el.innerHTML = `
-      <p class="detail-meta"><code>${escapeHtml(d.summary.code)}</code> · ${escapeHtml(d.summary.phase)} · ${escapeHtml(d.summary.mode)}<br/>
-      ${escapeHtml(d.message || d.summary.status || "")}</p>
+      <p class="detail-meta"><code>${escapeHtml(meta.code)}</code> · ${escapeHtml(meta.phase)} · ${escapeHtml(meta.mode)}<br/>
+      ${escapeHtml(meta.status)}</p>
       <ul class="players-list">${players}</ul>
       <h3>Play log</h3>
       ${renderLog(d.event_log)}`;
