@@ -49,12 +49,28 @@ function formatDice(dice) {
   return `[${dice.join(" ")}]`;
 }
 
+function logEntryDescription(e) {
+  const name = escapeHtml(e.player || "");
+  switch (e.kind) {
+    case "game_started":
+      return `${name} starts the game`;
+    case "new_round":
+      return `New round — ${name} opens the lap`;
+    default:
+      return null;
+  }
+}
+
 function renderLog(entries) {
   if (!entries?.length) {
     return "<p class='muted'>No log entries yet.</p>";
   }
   const items = entries
     .map((e) => {
+      const summary = logEntryDescription(e);
+      if (summary) {
+        return `<li><span class="muted">#${e.seq}</span> <span class="log-kind">${formatKind(e.kind)}</span> ${summary}</li>`;
+      }
       const bits = [
         `<span class="log-kind">${formatKind(e.kind)}</span>`,
         `<strong>${escapeHtml(e.player || "")}</strong>`,
