@@ -43,6 +43,8 @@ const state = {
   boundCode: null,
   selected: new Set(),
   reconnecting: false,
+  /** True after Create/Join until we render table state (avoids dropping early `state`). */
+  pendingTable: false,
   reportLog: [],
   lastReportSnapshot: null,
 };
@@ -368,6 +370,9 @@ function onServer(msg) {
       requestSync();
       break;
     case "error":
+      if (state.pendingTable && !state.game) {
+        state.pendingTable = false;
+      }
       if (msg.message === "Game not found") {
         const wasAtTable = Boolean(state.game?.code || state.reconnecting || storedRoomCode());
         goHome(wasAtTable ? "That table is gone" : msg.message);
@@ -380,9 +385,9 @@ function onServer(msg) {
     case "joined":
       state.boundCode = String(msg.code || "").toUpperCase();
       state.reconnecting = false;
+      state.pendingTable = true;
       applyInvite(msg.code, msg.invite_path);
       rememberRoom(msg.code);
-      send({ type: "sync" });
       break;
     case "state": {
       const code = String(msg.code || "").toUpperCase();
@@ -392,11 +397,12 @@ function onServer(msg) {
         const expected = lastRoomCode();
         if (expected) {
           if (code !== expected) break;
-        } else if (!state.reconnecting) {
+        } else if (!state.reconnecting && !state.pendingTable) {
           break;
         }
       }
       state.boundCode = code;
+      state.pendingTable = false;
       {
         const facesKey = (msg.dice || []).join(",");
         const syncMode = msg.mode === "farkle" ? "farkle" : "bones";
@@ -545,6 +551,7 @@ function goHome(message) {
   state.boundCode = null;
   state.selected = new Set();
   state.reconnecting = false;
+  state.pendingTable = false;
   forgetRoom();
   history.replaceState(null, "", "/");
   const wrap = $("join-code-wrap");
@@ -1517,6 +1524,8 @@ async function boot() {
       await connect();
       if (intent === "create") {
         history.replaceState(null, "", "/");
+        state.reconnecting = false;
+        state.pendingTable = true;
         send({ type: "leave_game" });
         state.game = null;
         state.boundCode = null;
@@ -1531,6 +1540,8 @@ async function boot() {
         showHomeError("Enter a game code");
         return;
       }
+      state.reconnecting = false;
+      state.pendingTable = true;
       send({ type: "join_game", code: joinCode, name, seat_key: seatKey() });
       rememberRoom(joinCode);
       applyInvite(joinCode);
