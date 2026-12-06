@@ -625,7 +625,7 @@ function logEntryLabel(entry) {
     case "game_started":
       return `${name} starts the game`;
     case "new_round":
-      return `New round — ${name} opens`;
+      return `New round — ${name} opens the lap`;
     case "roll":
       return entry.note === "steal" ? `${name} rolled on a steal` : `${name} rolled`;
     case "mulligan":
