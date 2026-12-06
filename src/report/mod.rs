@@ -26,18 +26,27 @@ pub struct Pushover {
 
 impl Pushover {
     pub fn from_env() -> Option<Self> {
-        let token = std::env::var("PUSHOVER_API_TOKEN")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())?;
-        let user = std::env::var("PUSHOVER_USER_KEY")
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())?;
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .ok()?;
+        let token = match env_nonempty("PUSHOVER_API_TOKEN") {
+            Some(value) => value,
+            None => {
+                tracing::warn!("bug reports disabled: PUSHOVER_API_TOKEN unset or empty");
+                return None;
+            }
+        };
+        let user = match env_nonempty("PUSHOVER_USER_KEY") {
+            Some(value) => value,
+            None => {
+                tracing::warn!("bug reports disabled: PUSHOVER_USER_KEY unset or empty");
+                return None;
+            }
+        };
+        let http = match build_http_client() {
+            Ok(client) => client,
+            Err(err) => {
+                tracing::warn!("bug reports disabled: pushover HTTP client: {err}");
+                return None;
+            }
+        };
         Some(Self {
             token,
             user,
@@ -45,6 +54,24 @@ impl Pushover {
             limiter: Arc::new(Mutex::new(HashMap::new())),
         })
     }
+}
+
+fn env_nonempty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
+    let roots: Vec<reqwest::Certificate> = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .map(|cert| reqwest::Certificate::from_der(cert.as_ref()))
+        .collect::<Result<Vec<_>, _>>()?;
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .tls_certs_only(roots)
+        .build()
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,6 +87,9 @@ pub struct ReportRequest {
     pub url: String,
     #[serde(default)]
     pub snapshot: Option<ReportSnapshot>,
+    /// Read-only game log URL path, e.g. `/games/ABC12/log/<uuid>`.
+    #[serde(default)]
+    pub game_log_path: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -100,6 +130,8 @@ pub struct ReportSnapshot {
     pub winner: String,
     #[serde(default)]
     pub reconnecting: bool,
+    #[serde(default)]
+    pub game_log_path: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -120,6 +152,8 @@ pub struct ReportPlayer {
     pub host: bool,
     #[serde(default)]
     pub current: bool,
+    #[serde(default)]
+    pub bot: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -178,9 +212,12 @@ fn format_player(p: &ReportPlayer) -> String {
     if p.current {
         tags.push("turn");
     }
+    if p.bot {
+        tags.push("bot");
+    }
     if p.forfeited {
         tags.push("out");
-    } else if !p.connected {
+    } else if !p.bot && !p.connected {
         tags.push("away");
     }
     let board = if p.on_board { "on" } else { "off" };
@@ -318,6 +355,7 @@ fn assemble_body(
     code: &str,
     phase: &str,
     url: &str,
+    game_log_url: &str,
     snapshot: Option<&ReportSnapshot>,
 ) -> String {
     let user = clip(user, USER_MAX);
@@ -334,6 +372,10 @@ fn assemble_body(
     if !url.is_empty() {
         header.push('\n');
         header.push_str(url);
+    }
+    if !game_log_url.is_empty() {
+        header.push_str("\ngame log: ");
+        header.push_str(game_log_url);
     }
     let mut body = user;
     body.push_str("\n\n");
@@ -431,6 +473,14 @@ pub async fn handle(
         }
     }
     let page = clip(&body.url, 200);
+    let mut game_log_path = clip(&body.game_log_path, 120);
+    if game_log_path.is_empty()
+        && let Some(snap) = body.snapshot.as_ref()
+    {
+        game_log_path = clip(&snap.game_log_path, 120);
+    }
+    let game_log_url =
+        crate::gamelog::log_url_from_path(&headers, &game_log_path).unwrap_or_default();
     tracing::info!(%code, %phase, %ip, ua, "bug report");
     let full = assemble_body(
         &message,
@@ -438,6 +488,7 @@ pub async fn handle(
         &code,
         &phase,
         &page,
+        &game_log_url,
         body.snapshot.as_ref(),
     );
 

@@ -1,6 +1,5 @@
 use super::*;
-
-use super::*;
+use crate::game::with_forced_round_starter;
 use crate::server::new_channels;
 use tokio::sync::mpsc;
 
@@ -197,7 +196,7 @@ fn two_player_table() -> (
 fn guest_receives_live_state_when_host_plays() {
     let (mut app, channels, host, _guest, _code, mut host_rx, mut guest_rx) = two_player_table();
     push(&channels, host, ClientMessage::StartGame);
-    app.update();
+    with_forced_round_starter(0, || app.update());
     let _ = take(&mut host_rx);
     let started = take(&mut guest_rx);
     assert!(

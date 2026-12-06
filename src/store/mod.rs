@@ -176,6 +176,10 @@ impl Store {
         format!("bones:seat:{seat}")
     }
 
+    pub async fn room_async(&self, code: &str) -> ValkeyResult<Option<Room>> {
+        self.get_async(code).await
+    }
+
     async fn get_async(&self, code: &str) -> ValkeyResult<Option<Room>> {
         let mut conn = self.conn.clone();
         let raw: Option<String> = conn.get(Self::room_key(code)).await?;
