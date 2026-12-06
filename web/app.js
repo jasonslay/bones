@@ -320,6 +320,7 @@ async function joinLastRoom() {
 function scheduleReconnect(message) {
   if (state.reconnecting) return;
   if (!lastRoomCode()) return;
+  if (state.pendingTable || state.boundCode || state.game) return;
   state.reconnecting = true;
   toast(message || "Rejoining your table…");
   const attempt = async (n) => {
@@ -342,6 +343,7 @@ function scheduleReconnect(message) {
 function resumeIfNeeded() {
   const code = lastRoomCode();
   if (!code) return;
+  if (state.pendingTable || state.boundCode || state.game) return;
   if (!(state.playerName || localStorage.getItem("bones-name") || "").trim()) return;
   if (socketLooksAlive() && state.boundCode === code && state.game?.code === code) return;
   scheduleReconnect("Rejoining your table…");
@@ -370,13 +372,17 @@ function onServer(msg) {
       requestSync();
       break;
     case "error":
-      if (state.pendingTable && !state.game) {
-        state.pendingTable = false;
-      }
       if (msg.message === "Game not found") {
-        const wasAtTable = Boolean(state.game?.code || state.reconnecting || storedRoomCode());
+        // Stale auto-rejoin can finish after create/join; never tear down a live table.
+        if (state.game?.code || state.boundCode || state.pendingTable) {
+          break;
+        }
+        const wasAtTable = Boolean(state.reconnecting || storedRoomCode());
         goHome(wasAtTable ? "That table is gone" : msg.message);
         break;
+      }
+      if (state.pendingTable && !state.game) {
+        state.pendingTable = false;
       }
       showHomeError(msg.message);
       toast(msg.message);
@@ -388,6 +394,8 @@ function onServer(msg) {
       state.pendingTable = true;
       applyInvite(msg.code, msg.invite_path);
       rememberRoom(msg.code);
+      openTableShell(msg.code, msg.invite_path);
+      queueMicrotask(() => requestSync());
       break;
     case "state": {
       const code = String(msg.code || "").toUpperCase();
@@ -573,6 +581,18 @@ function showScreen(id) {
   if (id !== "game") $("invite-qr-dialog")?.close?.();
   $("screen-home").classList.toggle("hidden", id !== "home");
   $("screen-game").classList.toggle("hidden", id !== "game");
+}
+
+function openTableShell(code, invite_path) {
+  showScreen("game");
+  applyInvite(code, invite_path);
+  const status = $("status");
+  if (status) status.textContent = "Opening table…";
+}
+
+function beginTableIntent() {
+  state.reconnecting = false;
+  state.pendingTable = true;
 }
 
 function renderGame() {
@@ -1352,6 +1372,15 @@ function actionSpecs(g) {
 
   if (g.phase === "lobby") {
     if (g.you_are === g.host_id) {
+      const need = Math.max(0, 2 - g.players.length);
+      if (need > 0) {
+        note(
+          "need-players",
+          need === 1
+            ? "Add a bot or invite someone, then start."
+            : `Need ${need} more players to start.`,
+        );
+      }
       btn("start", "Start game", "start_game", { disabled: g.players.length < 2 });
     } else {
       note("wait-host", "Waiting for host to start…");
@@ -1524,8 +1553,7 @@ async function boot() {
       await connect();
       if (intent === "create") {
         history.replaceState(null, "", "/");
-        state.reconnecting = false;
-        state.pendingTable = true;
+        beginTableIntent();
         send({ type: "leave_game" });
         state.game = null;
         state.boundCode = null;
@@ -1540,8 +1568,7 @@ async function boot() {
         showHomeError("Enter a game code");
         return;
       }
-      state.reconnecting = false;
-      state.pendingTable = true;
+      beginTableIntent();
       send({ type: "join_game", code: joinCode, name, seat_key: seatKey() });
       rememberRoom(joinCode);
       applyInvite(joinCode);
