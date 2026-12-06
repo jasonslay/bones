@@ -44,9 +44,63 @@ function formatKind(kind) {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function formatDice(dice) {
+const PIP_XY = {
+  1: [[50, 50]],
+  2: [
+    [28, 28],
+    [72, 72],
+  ],
+  3: [
+    [28, 28],
+    [50, 50],
+    [72, 72],
+  ],
+  4: [
+    [28, 28],
+    [72, 28],
+    [28, 72],
+    [72, 72],
+  ],
+  5: [
+    [28, 28],
+    [72, 28],
+    [50, 50],
+    [28, 72],
+    [72, 72],
+  ],
+  6: [
+    [28, 28],
+    [72, 28],
+    [28, 50],
+    [72, 50],
+    [28, 72],
+    [72, 72],
+  ],
+};
+
+function dieFaceMarkup(face) {
+  const f = Number(face);
+  const pips = PIP_XY[f];
+  if (!pips) return "";
+  const circles = pips
+    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="11"/>`)
+    .join("");
+  return `<span class="log-die"><svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">${circles}</svg></span>`;
+}
+
+function formatDiceFaces(dice) {
   if (!dice?.length) return "";
-  return `[${dice.join(" ")}]`;
+  const faces = dice.map((d) => dieFaceMarkup(d)).join("");
+  return faces ? `<span class="log-dice">${faces}</span>` : "";
+}
+
+function formatDiceRow(diceBefore, dice) {
+  const before = diceBefore?.length ? formatDiceFaces(diceBefore) : "";
+  const after = dice?.length ? formatDiceFaces(dice) : "";
+  if (!before && !after) return "";
+  const arrow = before && after ? '<span class="log-arrow">→</span>' : "";
+  const label = before && !after ? '<span class="log-muted">discarded</span> ' : "";
+  return `<div class="log-dice-row">${label}${before}${arrow}${after}</div>`;
 }
 
 function logEntryDescription(e) {
@@ -65,35 +119,35 @@ function renderLog(entries) {
   if (!entries?.length) {
     return "<p class='muted'>No log entries yet.</p>";
   }
-  const items = entries
+  const ordered = [...entries].sort((a, b) => Number(b.seq || 0) - Number(a.seq || 0));
+  const items = ordered
     .map((e) => {
+      const diceRow = formatDiceRow(e.dice_before, e.dice);
       const summary = logEntryDescription(e);
       if (summary) {
-        return `<li><span class="muted">#${e.seq}</span> <span class="log-kind">${formatKind(e.kind)}</span> ${summary}</li>`;
+        return `<li class="log-entry"><div><span class="muted">#${e.seq}</span> <span class="log-kind">${formatKind(e.kind)}</span> ${summary}</div>${diceRow}</li>`;
       }
       const bits = [
         `<span class="log-kind">${formatKind(e.kind)}</span>`,
         `<strong>${escapeHtml(e.player || "")}</strong>`,
       ];
-      if (e.dice_before?.length) bits.push(`discarded <span class="dice">${formatDice(e.dice_before)}</span>`);
-      if (e.dice?.length) bits.push(`<span class="dice">${formatDice(e.dice)}</span>`);
       if (e.points != null) bits.push(`+${e.points}`);
-      if (e.total != null) bits.push(`total ${e.total}`);
+      if (e.total != null) bits.push(`→ ${e.total}`);
       if (e.note) bits.push(`<em>${escapeHtml(e.note)}</em>`);
-      return `<li><span class="muted">#${e.seq}</span> ${bits.join(" ")}</li>`;
+      return `<li class="log-entry"><div><span class="muted">#${e.seq}</span> ${bits.join(" ")}</div>${diceRow}</li>`;
     })
     .join("");
   return `<ul id="admin-room-log" class="log-list">${items}</ul>`;
 }
 
-const LOG_SCROLL_BOTTOM_PX = 28;
+const LOG_SCROLL_TOP_PX = 28;
 
 function readLogScrollState() {
   const list = $("admin-room-log");
   if (!list) return null;
-  const { scrollTop, scrollHeight, clientHeight } = list;
-  const atBottom = scrollHeight - scrollTop - clientHeight <= LOG_SCROLL_BOTTOM_PX;
-  return { scrollTop, atBottom };
+  const { scrollTop } = list;
+  const atTop = scrollTop <= LOG_SCROLL_TOP_PX;
+  return { scrollTop, atTop };
 }
 
 function restoreLogScrollState(state) {
@@ -101,7 +155,7 @@ function restoreLogScrollState(state) {
   const list = $("admin-room-log");
   if (!list) return;
   requestAnimationFrame(() => {
-    if (state.atBottom) list.scrollTop = list.scrollHeight;
+    if (state.atTop) list.scrollTop = 0;
     else list.scrollTop = state.scrollTop;
   });
 }
