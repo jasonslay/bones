@@ -1,16 +1,37 @@
 name: Build and push to GHCR
 
+# Run only after CI succeeds on main (not in parallel with it). PR CI does not trigger this.
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  SOURCE_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require green CI (push to main)
+        if: github.event_name == 'workflow_run'
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event.workflow_run.event }}" != "push" ]; then
+            echo "CI event was ${{ github.event.workflow_run.event }}, not push — skip build/deploy"
+            exit 1
+          fi
+          if [ "${{ github.event.workflow_run.conclusion }}" != "success" ]; then
+            echo "CI concluded ${{ github.event.workflow_run.conclusion }} — skip build/deploy"
+            exit 1
+          fi
+
   build:
+    needs: gate
     permissions:
       contents: read
       packages: write
@@ -31,6 +52,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SOURCE_SHA }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -130,9 +153,11 @@ jobs:
 
       - name: Bump cluster image tag and push
         working-directory: cluster
+        env:
+          SOURCE_SHA: ${{ env.SOURCE_SHA }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_SHA::7}"
+          tag="${SOURCE_SHA:0:7}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
