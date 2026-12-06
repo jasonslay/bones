@@ -49,30 +49,44 @@ fn decide_playing_turn(room: &Room, player_id: Uuid) -> BotAction {
     let me = &room.players[idx];
     if room.awaiting_keep && !room.dice.is_empty() && !room.bust_showing {
         let Some((indices, held)) = best_keep(room, me.score, me.on_board) else {
-            return BotAction::Bank { indices: vec![] };
+            return BotAction::Roll {
+                keep_indices: vec![],
+            };
         };
         if held.auto_win {
             return BotAction::Bank { indices };
         }
         let turn_total = room.turn_points.saturating_add(held.points);
         let dice_left = room.dice.len().saturating_sub(held.used.len());
-        if !me.on_board && turn_total >= room.board_threshold {
+        let can_bank = room.bank_total_legal(turn_total);
+
+        if can_bank && should_bank_after_keep(room, me.on_board, me.score, turn_total, dice_left) {
             return BotAction::Bank { indices };
         }
-        if me.on_board && me.score.saturating_add(turn_total) == room.win_score {
-            return BotAction::Bank { indices };
-        }
-        if dice_left == 0 || turn_total >= 400 || dice_left == 1 {
-            return BotAction::Bank { indices };
-        }
-        BotAction::Roll {
+        return BotAction::Roll {
             keep_indices: indices,
-        }
-    } else {
-        BotAction::Roll {
-            keep_indices: vec![],
-        }
+        };
     }
+    BotAction::Roll {
+        keep_indices: vec![],
+    }
+}
+
+/// When banking is legal, prefer ending the turn in these situations.
+fn should_bank_after_keep(
+    room: &Room,
+    on_board: bool,
+    score: u32,
+    turn_total: u32,
+    dice_left: usize,
+) -> bool {
+    if !on_board {
+        return turn_total >= room.board_threshold;
+    }
+    if score.saturating_add(turn_total) == room.win_score {
+        return true;
+    }
+    dice_left == 0 || turn_total >= 400 || dice_left == 1
 }
 
 fn best_keep(
@@ -150,15 +164,46 @@ fn should_steal(room: &Room, player_id: Uuid) -> bool {
     false
 }
 
+fn try_apply(room: &mut Room, player_id: Uuid, action: BotAction) -> Result<(), String> {
+    apply(room, player_id, action)
+}
+
 /// Apply one bot decision. Returns whether room state changed.
 pub fn act(room: &mut Room, player_id: Uuid) -> bool {
+    act_with_context(room, None, player_id)
+}
+
+pub fn act_with_context(room: &mut Room, room_code: Option<&str>, player_id: Uuid) -> bool {
     let Some(action) = decide(room, player_id) else {
         return false;
     };
-    match apply(room, player_id, action) {
+    let code_label = room_code
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| room.code.clone());
+    match try_apply(room, player_id, action.clone()) {
         Ok(()) => true,
         Err(err) => {
-            tracing::warn!("bot {player_id} failed: {err}");
+            if let BotAction::Bank { indices } = &action {
+                let fallback = BotAction::Roll {
+                    keep_indices: indices.clone(),
+                };
+                if try_apply(room, player_id, fallback).is_ok() {
+                    tracing::warn!(
+                        room = %code_label,
+                        bot = %player_id,
+                        error = %err,
+                        "bot bank rejected; kept dice and rolled instead"
+                    );
+                    return true;
+                }
+            }
+            tracing::error!(
+                room = %code_label,
+                bot = %player_id,
+                action = ?action,
+                error = %err,
+                "bot action failed; recovering turn"
+            );
             room.recover_stuck_bot(player_id);
             true
         }

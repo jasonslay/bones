@@ -1130,6 +1130,10 @@ impl Room {
         Ok(())
     }
 
+    pub fn bank_total_legal(&self, points: u32) -> bool {
+        self.check_bank_legal(points).is_ok()
+    }
+
     fn check_bank_legal(&self, points: u32) -> Result<(), String> {
         if points == 0 {
             return Err("Nothing to bank".into());
