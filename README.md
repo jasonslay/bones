@@ -32,6 +32,8 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 | `BONES_ADMIN_EMAIL` | *(required with CF Access vars)* | After JWT validation, only this email may use admin (defense in depth beside the Access policy). |
 
 Protect **`bones.jtslay.com/admin*`** in Cloudflare Zero Trust with an email (or other) allow policy. Access injects the JWT header; the server verifies signature, `aud`, and that the JWT email matches `BONES_ADMIN_EMAIL`.
+
+The production **scratch** image ships `/etc/ssl/certs/ca-certificates.crt` and sets `SSL_CERT_FILE` so outbound HTTPS (Pushover, Cloudflare Access cert fetch) uses that CA bundle via `reqwest`.
 | `BONES_BOT_DELAY_MS` | `900` | Pause between bot actions (server-side) so turns are visible in the UI |
 
 ## Develop

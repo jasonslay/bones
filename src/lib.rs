@@ -10,6 +10,7 @@ pub mod report;
 pub mod scoring;
 pub mod server;
 pub mod store;
+pub mod tls_client;
 
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::*;
