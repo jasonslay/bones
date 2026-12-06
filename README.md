@@ -30,6 +30,7 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 | `BONES_CF_ACCESS_TEAM` | *(unset)* | Zero Trust **authentication domain** hostname (Zero Trust → Settings → Custom pages: e.g. `blog-3c9-pages` → `https://blog-3c9-pages.cloudflareaccess.com`). Not the zone name. With `BONES_CF_ACCESS_AUD`, enables `/admin` and validates `Cf-Access-Jwt-Assertion`. |
 | `BONES_CF_ACCESS_AUD` | *(unset)* | Application Audience (AUD) tag from the Cloudflare Access app that protects `/admin*`. |
 | `BONES_ADMIN_EMAIL` | *(required with CF Access vars)* | After JWT validation, only this email may use admin (defense in depth beside the Access policy). |
+| `BONES_ADMIN_TIMEZONE` | `America/Denver` | IANA timezone for the admin auto-refresh clock (24-hour, with short zone name). |
 
 Protect **`bones.jtslay.com/admin*`** in Cloudflare Zero Trust with an email (or other) allow policy. Access injects the JWT header; the server verifies signature, `aud`, and that the JWT email matches `BONES_ADMIN_EMAIL`.
 

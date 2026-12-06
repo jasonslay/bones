@@ -1,14 +1,33 @@
 const $ = (id) => document.getElementById(id);
 
-const ADMIN_TIME_ZONE = "America/Denver";
+function adminConfig() {
+  try {
+    const el = document.getElementById("bones-admin-config");
+    return el ? JSON.parse(el.textContent) : {};
+  } catch {
+    return {};
+  }
+}
+
+function adminTimeZone() {
+  const tz = adminConfig().timeZone;
+  if (!tz || typeof tz !== "string") return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-GB", { timeZone: tz });
+    return tz;
+  } catch {
+    return "UTC";
+  }
+}
 
 function formatAdminTime(date = new Date()) {
   return date.toLocaleTimeString("en-GB", {
-    timeZone: ADMIN_TIME_ZONE,
+    timeZone: adminTimeZone(),
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
     hour12: false,
+    timeZoneName: "short",
   });
 }
 
@@ -123,7 +142,7 @@ async function refresh() {
       $("detail").classList.add("hidden");
       $("detail-hint").classList.remove("hidden");
     }
-    $("status").textContent = `Updated ${formatAdminTime()} MT`;
+    $("status").textContent = `Updated ${formatAdminTime()}`;
   } catch (err) {
     $("status").textContent =
       err.message === "unauthorized"

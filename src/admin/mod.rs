@@ -302,8 +302,10 @@ pub async fn admin_page(
             .into_response();
     }
     let ver = crate::server::asset_ver_pub(&state.web_dir);
+    let admin_config = serde_json::json!({ "timeZone": config.display_timezone }).to_string();
     let page = std::fs::read_to_string(state.web_dir.join("admin.html"))
         .unwrap_or_else(|_| "<p>admin.html missing</p>".into())
+        .replace("__BONES_ADMIN_CONFIG__", &admin_config)
         .replace(
             "href=\"/admin/static/admin.css\"",
             &format!("href=\"/admin/static/admin.css?v={ver}\""),
