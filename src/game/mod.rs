@@ -15,7 +15,7 @@ use uuid::Uuid;
 thread_local! {
     /// Test seam: queued hands consumed by `roll_n` before falling back to RNG.
     static FORCED_ROLLS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
-    /// Test seam: pin who starts a round when `random_active_index` runs.
+    /// Test seam: pin the random opener picked when a game starts.
     static FORCED_ROUND_STARTER: RefCell<Option<usize>> = const { RefCell::new(None) };
 }
 
@@ -378,7 +378,8 @@ impl Room {
         self.players.shuffle(&mut rng);
     }
 
-    fn begin_new_round(&mut self) {
+    /// Pick who opens the game (and every lap afterward). Only called from `start`.
+    fn pick_game_opener(&mut self) {
         self.turn_index = self.random_active_index();
         self.turn_starter_index = self.turn_index;
     }
@@ -712,7 +713,7 @@ impl Room {
         if self.shuffle_player_order {
             self.shuffle_players();
         }
-        self.begin_new_round();
+        self.pick_game_opener();
         self.reset_turn_state();
         self.set_action_deadline();
         let name = self
@@ -741,11 +742,14 @@ impl Room {
         self.pending_bank = None;
         self.phase = GamePhase::Playing;
         let next_in_order = self.next_player_index();
+        let mut keep_dice = keep_dice;
         if next_in_order == self.turn_starter_index && self.active_count() > 1 {
-            self.begin_new_round();
+            self.turn_index = self.turn_starter_index;
             if let Some(p) = self.current_player() {
                 self.record_log(GameLogKind::NewRound, p.id, &[], &[], None, None, "");
             }
+            // Bust dice belong to the ending lap; the opener starts fresh.
+            keep_dice = false;
         } else {
             self.turn_index = next_in_order;
         }
