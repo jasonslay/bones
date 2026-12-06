@@ -38,11 +38,19 @@ The production **scratch** image ships `/etc/ssl/certs/ca-certificates.crt` and 
 
 ## Develop
 
-Pull requests and pushes to `main` run **CI** (`.github/workflows/ci.yml`): `cargo test`, `cargo clippy -- -D warnings`, and the scoring fixture check below. Docker images build on `main` via `.github/workflows/docker-publish.yml`; that workflow bumps **jts-pi-cluster** and polls `https://bones.jtslay.com/readyz` after deploy.
+Pull requests and pushes to `main` run **CI** (`.github/workflows/ci.yml`): `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`, and the scoring fixture check below. Docker images build on `main` via `.github/workflows/docker-publish.yml`; that workflow bumps **jts-pi-cluster** and polls `https://bones.jtslay.com/readyz` after deploy.
+
+**Git hooks (recommended):** [Lefthook](https://github.com/evilmartians/lefthook) runs `cargo fmt` before each commit (and re-stages formatted `.rs` files) and `cargo fmt --check` before each push. Once per clone:
+
+```bash
+./scripts/setup-dev.sh
+# or: lefthook install
+```
 
 ```bash
 cargo test
 cargo clippy -- -D warnings
+cargo fmt --all -- --check
 node scripts/check-scoring-fixtures.mjs
 ```
 
