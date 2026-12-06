@@ -796,10 +796,13 @@ fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
     let Some(code) = player_room_code(channels, player_id) else {
         return;
     };
-    if let Some(store) = &channels.store {
-        match load_store_room(world, store, &code) {
-            Ok(Some(_)) => {}
-            Ok(None) | Err(_) => return,
+    let has_local = world.resource::<GameRooms>().by_code.contains_key(&code);
+    if !has_local {
+        if let Some(store) = &channels.store {
+            match load_store_room(world, store, &code) {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return,
+            }
         }
     }
     let Some(entity) = world.resource::<GameRooms>().by_code.get(&code).copied() else {
