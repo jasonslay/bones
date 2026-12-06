@@ -128,28 +128,40 @@ jobs:
           ssh-key: ${{ secrets.CLUSTER_REPO_SSH_KEY }}
           path: cluster
 
-      - name: Bump bones image tag
-        run: |
-          set -euo pipefail
-          tag="${GITHUB_SHA::7}"
-          sed -i "s|image: ghcr.io/jasonslay/bones:[^[:space:]]*|image: ghcr.io/jasonslay/bones:${tag}|" \
-            cluster/bones/bones.yaml
-          grep -n "image: ghcr.io/jasonslay/bones:" cluster/bones/bones.yaml
-
-      - name: Commit and push
+      - name: Bump cluster image tag and push
         working-directory: cluster
         run: |
           set -euo pipefail
           tag="${GITHUB_SHA::7}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add bones/bones.yaml
-          if git diff --staged --quiet; then
-            echo "bones image tag already ${tag}"
-            exit 0
-          fi
-          git commit -m "Deploy bones ${tag}"
-          git push
+
+          bump_tag() {
+            sed -i "s|image: ghcr.io/jasonslay/bones:[^[:space:]]*|image: ghcr.io/jasonslay/bones:${tag}|" \
+              bones/bones.yaml
+            grep -n "image: ghcr.io/jasonslay/bones:" bones/bones.yaml
+          }
+
+          for attempt in $(seq 1 10); do
+            git fetch origin main
+            git checkout -B main origin/main
+            bump_tag
+            git add bones/bones.yaml
+            if git diff --staged --quiet; then
+              echo "bones image tag already ${tag}"
+              exit 0
+            fi
+            git commit -m "Deploy bones ${tag}"
+            if git push origin main; then
+              echo "cluster updated on attempt ${attempt}"
+              exit 0
+            fi
+            echo "push rejected (attempt ${attempt}/10), retrying after fetch..."
+            git reset --hard origin/main
+            sleep 2
+          done
+          echo "failed to push cluster manifest after 10 attempts"
+          exit 1
 
   smoke:
     runs-on: ubuntu-24.04
