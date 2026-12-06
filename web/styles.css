@@ -543,10 +543,76 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   line-height: 1.35;
 }
 
+.lobby-field.lobby-checkbox {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.lobby-field.lobby-checkbox input {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+}
+
 .lobby-settings-note {
   margin: 0;
   font-size: 0.9rem;
   color: var(--ivory-dim);
+}
+
+.lobby-bots {
+  margin-top: 0.75rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid rgba(243, 234, 215, 0.12);
+}
+
+.lobby-bots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+
+.lobby-bots-label {
+  font-size: 0.85rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ivory-dim);
+}
+
+.lobby-bot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.lobby-bot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.lobby-bot-name {
+  font-family: var(--font-brand);
+  font-size: 1.2rem;
+  letter-spacing: 0.04em;
+}
+
+.lobby-bots-hint {
+  margin: 0.55rem 0 0;
+  font-size: 0.88rem;
+  color: var(--ivory-dim);
+  line-height: 1.4;
+}
+
+.player-chip .badge.bot {
+  color: #9fd6ff;
+  border-color: rgba(159, 214, 255, 0.45);
 }
 
 .lobby-fields {
@@ -822,6 +888,121 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   flex-wrap: wrap;
   justify-content: center;
   gap: 0.75rem;
+}
+
+.game-log {
+  margin-top: 1.75rem;
+  color: var(--ivory-dim);
+  font-size: 0.92rem;
+}
+
+.game-log summary {
+  cursor: pointer;
+  color: var(--gold);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.8rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.game-log-count {
+  font-size: 0.75rem;
+  color: var(--ivory-dim);
+  letter-spacing: 0.04em;
+}
+
+.game-log-list {
+  list-style: none;
+  margin: 0.75rem 0 0;
+  padding: 0;
+  max-height: min(16rem, 42vh);
+  overflow: auto;
+  border: 1px solid rgba(243, 234, 215, 0.22);
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.game-log-empty {
+  margin: 0.65rem 0 0;
+  font-size: 0.88rem;
+  color: var(--ivory-dim);
+  font-style: italic;
+}
+
+.log-entry {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.55rem 0.75rem;
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid rgba(243, 234, 215, 0.12);
+  align-items: start;
+}
+
+.log-entry:last-child {
+  border-bottom: none;
+}
+
+.log-tag {
+  font-family: var(--font-brand);
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: var(--gold);
+  padding: 0.15rem 0.35rem;
+  border-radius: 2px;
+  line-height: 1.2;
+  margin-top: 0.12rem;
+}
+
+.log-entry.log-bust .log-tag {
+  background: var(--danger);
+  color: var(--ivory);
+}
+
+.log-entry.log-win .log-tag {
+  background: var(--ember);
+}
+
+.log-line {
+  margin: 0;
+  line-height: 1.4;
+  color: var(--ivory);
+}
+
+.log-dice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.35rem;
+}
+
+.log-arrow {
+  color: var(--gold);
+  font-size: 0.85rem;
+}
+
+.log-dice {
+  display: inline-flex;
+  gap: 0.2rem;
+}
+
+.log-die {
+  display: inline-flex;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 3px;
+  background: var(--ivory);
+  padding: 0.1rem;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.25);
+}
+
+.log-die svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .rules { margin-top: 2rem; color: var(--ivory-dim); font-size: 0.95rem; }

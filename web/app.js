@@ -32,6 +32,8 @@ function dieFaceSvg(face) {
   return svg;
 }
 
+const MAX_PLAYERS = 8;
+
 const state = {
   ws: null,
   playerId: null,
@@ -452,6 +454,7 @@ function snapshotFromGame(g) {
     you: p.id === g.you_are,
     host: p.id === g.host_id,
     current: p.id === g.current_player_id,
+    bot: !!p.is_bot,
   }));
   const banker = g.pending_bank
     ? (g.players || []).find((p) => p.id === g.pending_bank.player_id)
@@ -484,8 +487,10 @@ function snapshotFromGame(g) {
       : null,
     status: g.message || "",
     history: (state.reportLog || []).slice(-10),
+    event_log: Array.isArray(g.event_log) ? g.event_log.slice(-40) : [],
     winner: winner?.name || "",
     reconnecting: !!state.reconnecting,
+    game_log_path: g.log_path || "",
   };
 }
 
@@ -497,6 +502,7 @@ function reportContext() {
     code: g?.code || snapshot?.code || lastRoomCode() || "",
     phase: g?.phase || snapshot?.phase || "home",
     url: location.href,
+    game_log_path: g?.log_path || snapshot?.game_log_path || "",
     snapshot,
   };
 }
@@ -584,8 +590,187 @@ function renderGame() {
   renderDice(g);
   renderActions(g);
   renderLobbySettings(g);
+  renderLobbyBots(g);
+  renderGameLog(g);
   renderRules(g);
   renderSettings(g);
+}
+
+function formatLogPoints(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return "";
+  return formatScore(v);
+}
+
+function logDiceFaces(dice) {
+  const wrap = document.createElement("span");
+  wrap.className = "log-dice";
+  for (const face of dice || []) {
+    const f = Number(face);
+    if (!Number.isFinite(f) || f < 1 || f > 6) continue;
+    const el = document.createElement("span");
+    el.className = "log-die";
+    el.appendChild(dieFaceSvg(f));
+    wrap.appendChild(el);
+  }
+  return wrap;
+}
+
+function logEntryLabel(entry) {
+  const kind = entry?.kind || "";
+  const name = entry?.player || "Player";
+  const pts = formatLogPoints(entry?.points);
+  const total = formatLogPoints(entry?.total);
+  switch (kind) {
+    case "game_started":
+      return `${name} starts the game`;
+    case "new_round":
+      return `New round — ${name} goes first`;
+    case "roll":
+      return entry.note === "steal" ? `${name} rolled on a steal` : `${name} rolled`;
+    case "mulligan":
+      return `${name} mulligan — blank opening re-roll`;
+    case "keep":
+      return `${name} kept ${pts} (turn ${total})`;
+    case "hot_dice":
+      return `${name} hot dice — turn at ${total}`;
+    case "on_board":
+      return `${name} on the board with ${pts}`;
+    case "bank":
+      return `${name} banked ${pts} → ${total}`;
+    case "steal_offer":
+      return `${name} banked ${pts}; ${entry.note || "next player"} may steal`;
+    case "steal":
+      return `${name} steals with ${pts} pending`;
+    case "steal_decline":
+      return `${name} passed on the steal`;
+    case "bust": {
+      if (entry.note === "steal") return `${name} busted the steal`;
+      if (entry.note === "over") return `${name} busted — over the limit`;
+      return `${name} busted`;
+    }
+    case "win": {
+      if (entry.note === "exact") return `${name} hits ${total} and wins`;
+      if (entry.note) return `${name} wins — ${entry.note}`;
+      return `${name} wins`;
+    }
+    case "forfeit":
+      return entry.note === "timeout"
+        ? `${name} forfeited (idle)`
+        : `${name} forfeited`;
+    case "end_game":
+      return entry.note
+        ? `Host ended the game — ${entry.note} wins`
+        : "Host ended the game";
+    default:
+      return name;
+  }
+}
+
+function logEntryTag(kind) {
+  const tags = {
+    game_started: "Start",
+    new_round: "Round",
+    roll: "Roll",
+    mulligan: "Mulligan",
+    keep: "Keep",
+    hot_dice: "Hot",
+    on_board: "Board",
+    bank: "Bank",
+    steal_offer: "Steal?",
+    steal: "Steal",
+    steal_decline: "Pass",
+    bust: "Bust",
+    win: "Win",
+    forfeit: "Out",
+    end_game: "End",
+  };
+  return tags[kind] || "Play";
+}
+
+function renderGameLog(g) {
+  const panel = $("game-log");
+  const list = $("game-log-list");
+  const empty = $("game-log-empty");
+  const count = $("game-log-count");
+  if (!panel || !list) return;
+  const inLobby = g.phase === "lobby";
+  panel.classList.toggle("hidden", inLobby);
+  if (inLobby) return;
+
+  const entries = Array.isArray(g.event_log) ? g.event_log : [];
+  if (count) {
+    count.textContent = entries.length ? `(${entries.length})` : "";
+  }
+  if (empty) {
+    empty.classList.toggle("hidden", entries.length > 0);
+  }
+
+  const lastSeq = entries.length ? Number(entries[entries.length - 1].seq) : 0;
+  const prevSeq = Number(list.dataset.lastSeq || 0);
+  const wasOpen = panel.open;
+  const shouldStick =
+    wasOpen && list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+
+  if (Number(list.dataset.lastSeq) === lastSeq && list.childElementCount === entries.length) {
+    return;
+  }
+
+  list.replaceChildren(
+    ...entries.map((entry) => {
+      const li = document.createElement("li");
+      li.className = `log-entry log-${entry.kind || "play"}`;
+      li.dataset.seq = String(entry.seq || "");
+
+      const tag = document.createElement("span");
+      tag.className = "log-tag";
+      tag.textContent = logEntryTag(entry.kind);
+      li.appendChild(tag);
+
+      const body = document.createElement("div");
+      body.className = "log-body";
+      const main = document.createElement("p");
+      main.className = "log-line";
+      main.textContent = logEntryLabel(entry);
+      body.appendChild(main);
+
+      const before = entry.dice_before?.length ? entry.dice_before : null;
+      const dice = entry.dice?.length ? entry.dice : null;
+      if (before || dice) {
+        const diceRow = document.createElement("div");
+        diceRow.className = "log-dice-row";
+        if (before) {
+          const from = document.createElement("span");
+          from.className = "log-dice-group";
+          from.appendChild(logDiceFaces(before));
+          diceRow.appendChild(from);
+          if (dice) {
+            const arrow = document.createElement("span");
+            arrow.className = "log-arrow";
+            arrow.textContent = "→";
+            diceRow.appendChild(arrow);
+          }
+        }
+        if (dice) {
+          const to = document.createElement("span");
+          to.className = "log-dice-group";
+          to.appendChild(logDiceFaces(dice));
+          diceRow.appendChild(to);
+        }
+        body.appendChild(diceRow);
+      }
+
+      li.appendChild(body);
+      return li;
+    }),
+  );
+
+  list.dataset.lastSeq = String(lastSeq);
+  if (wasOpen && (shouldStick || lastSeq > prevSeq)) {
+    requestAnimationFrame(() => {
+      list.scrollTop = list.scrollHeight;
+    });
+  }
 }
 
 function rulesForGame(g) {
@@ -593,6 +778,7 @@ function rulesForGame(g) {
   const idle = idleForfeitRule(g.idle_timeout_secs);
   const limit = formatScore(winScore(g));
   const sharedTail = [
+    "Each round, a random player starts — play still goes around the table in seat order",
     "Not on the board yet? A blank opening roll gets one automatic mulligan re-roll that turn",
     `First to <strong>exactly ${limit}</strong> wins`,
     `On the board? You can always steal leftover dice — even if it would go over ${limit} (roll a scoring die to bust and burn the points; otherwise they keep the bank)`,
@@ -656,7 +842,8 @@ function renderRules(g) {
   const idleKey = g.idle_timeout_secs == null ? "off" : String(g.idle_timeout_secs);
   const boardKey = g.board_threshold == null ? "default" : String(g.board_threshold);
   const winKey = g.win_score == null ? "default" : String(g.win_score);
-  const key = `${mode}:${idleKey}:${boardKey}:${winKey}`;
+  const shuffleKey = g.shuffle_player_order ? "1" : "0";
+  const key = `${mode}:${idleKey}:${boardKey}:${winKey}:${shuffleKey}`;
   if (list.dataset.rulesKey === key) return;
   list.dataset.rulesKey = key;
   list.innerHTML = rulesForGame(g).map((item) => `<li>${item}</li>`).join("");
@@ -705,7 +892,53 @@ function renderLobbySettings(g) {
       setWinScoreValue(win, winScore(g));
     }
   }
+  const shuffle = $("shuffle-player-order");
+  if (shuffle) {
+    shuffle.disabled = !isHost;
+    if (document.activeElement !== shuffle) {
+      shuffle.checked = !!g.shuffle_player_order;
+    }
+  }
   lobbySettingsSyncing = false;
+}
+
+function renderLobbyBots(g) {
+  const panel = $("lobby-bots");
+  const list = $("lobby-bot-list");
+  const addBtn = $("add-bot");
+  if (!panel || !list || !addBtn) return;
+  const inLobby = g.phase === "lobby";
+  const isHost = g.you_are === g.host_id;
+  panel.classList.toggle("hidden", !inLobby);
+  if (!inLobby) return;
+
+  const bots = (g.players || []).filter((p) => p.is_bot);
+  list.replaceChildren(
+    ...bots.map((bot) => {
+      const li = document.createElement("li");
+      li.className = "lobby-bot-row";
+      const name = document.createElement("span");
+      name.className = "lobby-bot-name";
+      name.textContent = bot.name;
+      li.appendChild(name);
+      if (isHost) {
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "btn tiny ghost";
+        rm.textContent = "Remove";
+        rm.addEventListener("click", () => {
+          send({ type: "remove_bot", player_id: bot.id });
+        });
+        li.appendChild(rm);
+      }
+      return li;
+    }),
+  );
+
+  const atCap = (g.players || []).length >= MAX_PLAYERS;
+  addBtn.classList.toggle("hidden", !isHost);
+  addBtn.disabled = atCap;
+  addBtn.title = atCap ? `Table is full (${MAX_PLAYERS} players)` : "";
 }
 
 let lobbySettingsSyncing = false;
@@ -803,6 +1036,7 @@ function sendLobbySettings() {
   const idle_timeout_secs = currentIdleTimeoutSecs();
   const board_threshold = currentBoardThreshold();
   const win_score = currentWinScore();
+  const shuffle_player_order = !!$("shuffle-player-order")?.checked;
   const sameIdle =
     (g.idle_timeout_secs == null && idle_timeout_secs == null) ||
     g.idle_timeout_secs === idle_timeout_secs;
@@ -810,11 +1044,19 @@ function sendLobbySettings() {
     g.mode === mode &&
     sameIdle &&
     g.board_threshold === board_threshold &&
-    winScore(g) === win_score
+    winScore(g) === win_score &&
+    !!g.shuffle_player_order === shuffle_player_order
   ) {
     return;
   }
-  send({ type: "update_settings", mode, idle_timeout_secs, board_threshold, win_score });
+  send({
+    type: "update_settings",
+    mode,
+    idle_timeout_secs,
+    board_threshold,
+    win_score,
+    shuffle_player_order,
+  });
 }
 
 function renderScoreboard(g) {
@@ -853,8 +1095,9 @@ function renderScoreboard(g) {
     const scoreText = Number(p.score).toLocaleString("en-US");
     if (scoreEl.textContent !== scoreText) scoreEl.textContent = scoreText;
     const badges = [
+      p.is_bot ? '<span class="badge bot">bot</span>' : "",
       p.forfeited ? '<span class="badge forfeit">forfeited</span>' : "",
-      p.connected ? "" : '<span class="badge">away</span>',
+      !p.is_bot && !p.connected ? '<span class="badge">away</span>' : "",
       g.winner_id === p.id ? '<span class="badge winner">winner</span>' : "",
     ].join("");
     const badgesEl = chip.querySelector(".badges");
@@ -1326,6 +1569,10 @@ async function boot() {
     if (e.target === e.currentTarget) e.currentTarget.close();
   });
 
+  $("add-bot")?.addEventListener("click", () => {
+    send({ type: "add_bot" });
+  });
+
   $("copy-link").addEventListener("click", async () => {
     const code = state.game?.code || $("room-code").textContent;
     const url =
@@ -1351,6 +1598,7 @@ async function boot() {
     });
   });
   $("idle-timeout")?.addEventListener("change", sendLobbySettings);
+  $("shuffle-player-order")?.addEventListener("change", sendLobbySettings);
   const boardThreshold = $("board-threshold");
   if (boardThreshold) {
     boardThreshold.dataset.boardLast = boardThreshold.value;

@@ -88,6 +88,10 @@
             Game limit
             <input id="win-score" type="number" min="1" step="1" value="10000" inputmode="numeric" />
           </label>
+          <label class="lobby-field lobby-checkbox">
+            <input id="shuffle-player-order" type="checkbox" />
+            <span>Shuffle player order at start</span>
+          </label>
           <label class="lobby-field">
             Idle forfeit
             <select id="idle-timeout">
@@ -104,6 +108,14 @@
           </label>
         </div>
         <p id="lobby-settings-note" class="lobby-settings-note hidden">Only the host can change these.</p>
+        <div id="lobby-bots" class="lobby-bots hidden">
+          <div class="lobby-bots-head">
+            <span class="lobby-bots-label">Bot players</span>
+            <button type="button" id="add-bot" class="btn tiny ghost">Add bot</button>
+          </div>
+          <ul id="lobby-bot-list" class="lobby-bot-list" aria-label="Bots at this table"></ul>
+          <p class="lobby-bots-hint">Bots fill empty seats and play automatically so you can test multiplayer.</p>
+        </div>
       </div>
       <p id="turn-banner" class="turn-banner hidden" aria-live="polite"></p>
       <p id="turn-timer" class="turn-timer hidden" aria-live="polite"></p>
@@ -121,6 +133,14 @@
           </div>
         </details>
       </div>
+      <details id="game-log" class="game-log hidden">
+        <summary>
+          Play log
+          <span id="game-log-count" class="game-log-count" aria-hidden="true"></span>
+        </summary>
+        <ol id="game-log-list" class="game-log-list" aria-label="Game history"></ol>
+        <p id="game-log-empty" class="game-log-empty">Plays will appear here as the game goes on.</p>
+      </details>
       <details class="rules">
         <summary>How to play</summary>
         <ul id="rules-list"></ul>
