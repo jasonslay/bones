@@ -274,6 +274,10 @@ impl Room {
         }
     }
 
+    pub fn event_log(&self) -> &[GameLogEntry] {
+        &self.event_log
+    }
+
     fn player_name(&self, player_id: Uuid) -> String {
         self.player_index(player_id)
             .map(|i| self.players[i].name.clone())

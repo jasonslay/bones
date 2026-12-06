@@ -25,6 +25,7 @@ fn state_with_store(web_dir: PathBuf, store: Option<Store>) -> AppState {
         channels,
         web_dir,
         pushover: None,
+        admin: None,
     }
 }
 
