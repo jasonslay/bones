@@ -40,7 +40,10 @@ impl Pushover {
                 return None;
             }
         };
-        let http = match build_http_client() {
+        let http = match reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+        {
             Ok(client) => client,
             Err(err) => {
                 tracing::warn!("bug reports disabled: pushover HTTP client: {err}");
@@ -61,17 +64,6 @@ fn env_nonempty(key: &str) -> Option<String> {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-}
-
-pub(crate) fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
-    let roots: Vec<reqwest::Certificate> = webpki_root_certs::TLS_SERVER_ROOT_CERTS
-        .iter()
-        .map(|cert| reqwest::Certificate::from_der(cert.as_ref()))
-        .collect::<Result<Vec<_>, _>>()?;
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .tls_certs_only(roots)
-        .build()
 }
 
 #[derive(Debug, Deserialize)]
