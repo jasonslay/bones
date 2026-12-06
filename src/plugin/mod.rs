@@ -884,7 +884,7 @@ fn run_bot_turns(world: &mut World) {
                 continue;
             }
             room.bot_action_at_ms = None;
-            crate::bot::act(&mut room, actor);
+            crate::bot::act_with_context(&mut room, Some(&code), actor);
             if room.acting_player().is_some_and(|p| p.is_bot) {
                 room.schedule_bot_turn(crate::bot::delay_ms());
             }

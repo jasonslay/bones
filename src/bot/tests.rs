@@ -142,3 +142,102 @@ fn steal_window_bot_decline_is_legal() {
     let action = decide(&room, bot_id).expect("steal window");
     apply(&mut room, bot_id, action).unwrap();
 }
+
+#[test]
+fn ka5jx_hand_completes_two_bot_ticks_without_error() {
+    crate::game::with_forced_rolls(vec![vec![2, 2, 5, 2, 2], vec![1, 1, 1, 2, 2]], || {
+        let mut room = Room::new("KA5JX".into(), human("jason"));
+        room.add_bot().unwrap();
+        room.start().unwrap();
+        room.turn_index = 1;
+        let bot_id = room.players[1].id;
+        assert!(act(&mut room, bot_id));
+        assert!(room.awaiting_keep);
+        assert!(act(&mut room, bot_id));
+        assert!(room.turn_points >= 400, "bot should have kept the four 2s");
+    });
+}
+
+#[test]
+fn bot_decisions_apply_for_many_random_scoring_hands() {
+    use crate::protocol::GameMode;
+    use crate::scoring::has_any_score;
+
+    for seed in 0..300u64 {
+        let dice: Vec<u8> = (0..5u64)
+            .map(|i| (((seed.wrapping_mul(17).wrapping_add(i.wrapping_mul(11))) % 6) + 1) as u8)
+            .collect();
+        if !has_any_score(GameMode::Bones, &dice) {
+            continue;
+        }
+        let mut room = Room::new("RNG".into(), human("Host"));
+        room.players.push(bot_player("Bot 1"));
+        room.board_threshold = 1_000;
+        room.win_score = 10_000;
+        room.start().unwrap();
+        let bot_id = room.players[1].id;
+        room.turn_index = 1;
+        room.dice = dice.clone();
+        room.awaiting_keep = true;
+        room.bust_showing = false;
+        room.turn_points = (seed % 4) as u32 * 50;
+
+        let action = decide(&room, bot_id).expect("bot must decide");
+        if let BotAction::Bank { indices } = &action {
+            let held =
+                score_held(room.mode, &room.dice, indices).expect("bank implies scored keep");
+            let total = room.turn_points.saturating_add(held.points);
+            assert!(
+                room.bank_total_legal(total),
+                "seed {seed} dice {dice:?} chose illegal bank"
+            );
+        }
+        assert!(
+            apply(&mut room, bot_id, action).is_ok(),
+            "seed {seed} dice {dice:?} must apply cleanly"
+        );
+    }
+}
+
+#[test]
+fn bot_recovery_advances_after_forced_illegal_bank() {
+    let mut room = Room::new("REC".into(), human("jason"));
+    room.add_bot().unwrap();
+    room.start().unwrap();
+    room.turn_index = 1;
+    let bot_id = room.players[1].id;
+    room.dice = vec![2, 2, 5, 2, 2];
+    room.awaiting_keep = true;
+    let illegal = BotAction::Bank {
+        indices: vec![0, 1, 3, 4],
+    };
+    assert!(apply(&mut room, bot_id, illegal).is_err());
+    assert!(act(&mut room, bot_id));
+    assert!(
+        matches!(decide(&room, bot_id), Some(BotAction::Roll { .. }) | None)
+            || room.current_player().unwrap().id != bot_id,
+        "recovery should move to a legal roll or advance the turn"
+    );
+}
+
+#[test]
+fn repro_ka5jx_four_twos_and_five_off_board() {
+    crate::game::with_forced_rolls(vec![vec![2, 2, 5, 2, 2]], || {
+        let mut room = Room::new("KA5JX".into(), human("jason"));
+        room.add_bot().unwrap();
+        room.start().unwrap();
+        room.turn_index = 1;
+        let bot_id = room.players[1].id;
+        assert_eq!(room.current_player().unwrap().id, bot_id);
+        assert!(act(&mut room, bot_id), "bot opening roll");
+        assert!(room.awaiting_keep);
+        let action2 = decide(&room, bot_id).expect("keep phase");
+        assert!(
+            matches!(action2, BotAction::Roll { .. }),
+            "must keep scoring dice and roll again, not bank {:?}",
+            action2
+        );
+        apply(&mut room, bot_id, action2).expect("keep+roll must be legal");
+        assert!(act(&mut room, bot_id) || room.current_player().unwrap().id != bot_id);
+    });
+}
