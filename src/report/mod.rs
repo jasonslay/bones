@@ -63,7 +63,7 @@ fn env_nonempty(key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
+pub(crate) fn build_http_client() -> Result<reqwest::Client, reqwest::Error> {
     let roots: Vec<reqwest::Certificate> = webpki_root_certs::TLS_SERVER_ROOT_CERTS
         .iter()
         .map(|cert| reqwest::Certificate::from_der(cert.as_ref()))

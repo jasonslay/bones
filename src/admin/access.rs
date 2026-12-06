@@ -50,10 +50,13 @@ impl CfAccessConfig {
         let team = env_nonempty("BONES_CF_ACCESS_TEAM")?;
         let allowed_email = env_nonempty("BONES_ADMIN_EMAIL")?;
         let issuer = team_domain(&team);
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .ok()?;
+        let http = match crate::report::build_http_client() {
+            Ok(client) => client,
+            Err(err) => {
+                tracing::warn!("admin disabled: Cloudflare Access HTTP client: {err}");
+                return None;
+            }
+        };
         Some(Self {
             certs_url: format!("{issuer}/cdn-cgi/access/certs"),
             issuer,
