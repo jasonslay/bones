@@ -22,6 +22,7 @@ fn sample_view() -> GameView {
         win_score: DEFAULT_WIN_SCORE,
         dice_count: 5,
         idle_timeout_secs: Some(60),
+        shuffle_player_order: false,
         players: Vec::new(),
         current_player_id: None,
         you_are: Uuid::nil(),
@@ -39,6 +40,8 @@ fn sample_view() -> GameView {
         message: "Select scoring dice".into(),
         winner_id: None,
         action_deadline_ms: None,
+        event_log: Vec::new(),
+        log_path: "/games/ABC12/log/00000000-0000-0000-0000-000000000000".into(),
     }
 }
 
@@ -65,6 +68,7 @@ fn update_settings_wire_format() {
             idle_timeout_secs: None,
             board_threshold: None,
             win_score: None,
+            shuffle_player_order: None,
         }
     ));
     let msg: ClientMessage = serde_json::from_str(
@@ -78,6 +82,7 @@ fn update_settings_wire_format() {
             idle_timeout_secs: Some(120),
             board_threshold: Some(2000),
             win_score: Some(50_000),
+            shuffle_player_order: None,
         }
     ));
 }

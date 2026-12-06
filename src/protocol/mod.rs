@@ -9,6 +9,8 @@ pub const BONES_DICE_COUNT: usize = 5;
 pub const FARKLE_DICE_COUNT: usize = 6;
 /// Allowed idle forfeit durations (seconds). `None` disables the timer.
 pub const IDLE_TIMEOUT_OPTIONS_SECS: &[u64] = &[30, 60, 120, 300, 600, 900, 1_200, 1_800];
+pub const MAX_PLAYERS: usize = 8;
+pub const DEFAULT_BOT_DELAY_MS: u64 = 900;
 /// Keepalive interval. Stays well under typical proxy idle timeouts (~100s).
 pub const WS_PING_INTERVAL_MS: u64 = 20_000;
 
@@ -67,6 +69,9 @@ pub enum ClientMessage {
         /// First-to score. Omitted by older clients; the server keeps the room value.
         #[serde(default)]
         win_score: Option<u32>,
+        /// Omitted by older clients; the server keeps the room value.
+        #[serde(default)]
+        shuffle_player_order: Option<bool>,
     },
     StartGame,
     Roll {
@@ -91,6 +96,10 @@ pub enum ClientMessage {
     LeaveGame,
     /// Quiet snapshot request — same as a refresh without reclaiming the seat.
     Sync,
+    AddBot,
+    RemoveBot {
+        player_id: Uuid,
+    },
     Pong,
 }
 
@@ -127,6 +136,8 @@ pub struct GameView {
     pub win_score: u32,
     pub dice_count: usize,
     pub idle_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub shuffle_player_order: bool,
     pub players: Vec<PlayerView>,
     pub current_player_id: Option<Uuid>,
     pub you_are: Uuid,
@@ -148,6 +159,46 @@ pub struct GameView {
     pub message: String,
     pub winner_id: Option<Uuid>,
     pub action_deadline_ms: Option<u64>,
+    #[serde(default)]
+    pub event_log: Vec<GameLogEntry>,
+    pub log_path: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameLogKind {
+    GameStarted,
+    NewRound,
+    Roll,
+    Mulligan,
+    Keep,
+    HotDice,
+    OnBoard,
+    Bank,
+    StealOffer,
+    Steal,
+    StealDecline,
+    Bust,
+    Win,
+    Forfeit,
+    EndGame,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameLogEntry {
+    pub seq: u64,
+    pub kind: GameLogKind,
+    pub player: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dice: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dice_before: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +209,8 @@ pub struct PlayerView {
     pub on_board: bool,
     pub connected: bool,
     pub forfeited: bool,
+    #[serde(default)]
+    pub is_bot: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,6 +231,30 @@ pub enum GamePhase {
 
 pub fn invite_path(code: &str) -> String {
     format!("/g/{code}")
+}
+
+pub fn log_path(code: &str, token: Uuid) -> String {
+    format!("/games/{}/log/{}", code.trim().to_uppercase(), token)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameLogPublic {
+    pub code: String,
+    pub phase: GamePhase,
+    pub mode: GameMode,
+    pub board_threshold: u32,
+    pub win_score: u32,
+    pub players: Vec<GameLogPlayer>,
+    pub events: Vec<GameLogEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameLogPlayer {
+    pub name: String,
+    pub score: u32,
+    pub on_board: bool,
+    pub forfeited: bool,
+    pub is_bot: bool,
 }
 
 #[cfg(test)]
