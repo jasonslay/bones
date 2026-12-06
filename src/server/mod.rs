@@ -42,6 +42,7 @@ pub fn new_channels(store: Option<crate::store::Store>) -> NetChannels {
         store,
         bevy_tick_ms: Arc::new(AtomicU64::new(0)),
         wake: crate::plugin::Wake::new(),
+        log_lookups: Arc::new(Mutex::new(Vec::new())),
     }
 }
 
@@ -49,8 +50,6 @@ pub async fn serve(channels: NetChannels, web_dir: PathBuf, addr: SocketAddr) {
     let pushover = crate::report::Pushover::from_env();
     if pushover.is_some() {
         tracing::info!("bug reports enabled (pushover)");
-    } else {
-        tracing::warn!("PUSHOVER_API_TOKEN or PUSHOVER_USER_KEY unset; bug reports disabled");
     }
     let state = AppState {
         channels: channels.clone(),
@@ -117,6 +116,7 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(liveness))
         .route("/readyz", get(readiness))
         .route("/report", post(crate::report::handle))
+        .route("/games/{code}/log/{token}", get(crate::gamelog::handle))
         .route("/ws", get(ws_handler))
         .route("/", get(index_page))
         .route("/g/{code}", get(index_page))
