@@ -83,7 +83,27 @@ function renderLog(entries) {
       return `<li><span class="muted">#${e.seq}</span> ${bits.join(" ")}</li>`;
     })
     .join("");
-  return `<ul class="log-list">${items}</ul>`;
+  return `<ul id="admin-room-log" class="log-list">${items}</ul>`;
+}
+
+const LOG_SCROLL_BOTTOM_PX = 28;
+
+function readLogScrollState() {
+  const list = $("admin-room-log");
+  if (!list) return null;
+  const { scrollTop, scrollHeight, clientHeight } = list;
+  const atBottom = scrollHeight - scrollTop - clientHeight <= LOG_SCROLL_BOTTOM_PX;
+  return { scrollTop, atBottom };
+}
+
+function restoreLogScrollState(state) {
+  if (!state) return;
+  const list = $("admin-room-log");
+  if (!list) return;
+  requestAnimationFrame(() => {
+    if (state.atBottom) list.scrollTop = list.scrollHeight;
+    else list.scrollTop = state.scrollTop;
+  });
 }
 
 /** Room detail JSON flattens summary fields at the top level (see RoomDetail in Rust). */
@@ -131,13 +151,15 @@ function renderRooms() {
   }
 }
 
-async function selectRoom(code) {
+async function selectRoom(code, { preserveScroll = false } = {}) {
+  const sameRoom = preserveScroll && code === selectedCode;
+  const scrollState = sameRoom ? readLogScrollState() : null;
   selectedCode = code;
   renderRooms();
   $("detail-hint").classList.add("hidden");
   const el = $("detail");
   el.classList.remove("hidden");
-  el.innerHTML = "<p class='muted'>Loading…</p>";
+  if (!sameRoom) el.innerHTML = "<p class='muted'>Loading…</p>";
   try {
     const d = await api(`/admin/api/rooms/${encodeURIComponent(code)}`);
     const meta = roomDetailMeta(d);
@@ -153,6 +175,7 @@ async function selectRoom(code) {
       <ul class="players-list">${players}</ul>
       <h3>Play log</h3>
       ${renderLog(d.event_log)}`;
+    restoreLogScrollState(scrollState);
   } catch (err) {
     el.innerHTML = `<p class="muted">Failed to load: ${escapeHtml(err.message)}</p>`;
   }
@@ -164,7 +187,7 @@ async function refresh() {
     rooms = await api("/admin/api/rooms");
     renderRooms();
     if (selectedCode && rooms.some((r) => r.code === selectedCode)) {
-      await selectRoom(selectedCode);
+      await selectRoom(selectedCode, { preserveScroll: true });
     } else {
       selectedCode = null;
       $("detail").classList.add("hidden");
