@@ -154,6 +154,45 @@ pub struct GameView {
     pub message: String,
     pub winner_id: Option<Uuid>,
     pub action_deadline_ms: Option<u64>,
+    #[serde(default)]
+    pub event_log: Vec<GameLogEntry>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameLogKind {
+    GameStarted,
+    NewRound,
+    Roll,
+    Mulligan,
+    Keep,
+    HotDice,
+    OnBoard,
+    Bank,
+    StealOffer,
+    Steal,
+    StealDecline,
+    Bust,
+    Win,
+    Forfeit,
+    EndGame,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GameLogEntry {
+    pub seq: u64,
+    pub kind: GameLogKind,
+    pub player: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dice: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dice_before: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

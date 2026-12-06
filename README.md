@@ -27,6 +27,11 @@ Production: [https://bones.jtslay.com](https://bones.jtslay.com). Images publish
 | `VALKEY_URL` | *(unset)* | Shared room state, e.g. `valkey://127.0.0.1:6379/`. Without it, rooms live in memory on that process only. Prod uses Valkey 8 (`valkey/valkey:8-alpine`) in the `bones` namespace. |
 | `RUST_LOG` | `bones=info,tower_http=info` | Tracing filter |
 | `PUSHOVER_API_TOKEN` / `PUSHOVER_USER_KEY` | *(unset)* | Optional in-game bug reports via Pushover |
+| `BONES_CF_ACCESS_TEAM` | *(unset)* | Cloudflare One team name (e.g. `acme` → `https://acme.cloudflareaccess.com`). With `BONES_CF_ACCESS_AUD`, enables `/admin` and validates `Cf-Access-Jwt-Assertion`. |
+| `BONES_CF_ACCESS_AUD` | *(unset)* | Application Audience (AUD) tag from the Cloudflare Access app that protects `/admin*`. |
+| `BONES_ADMIN_EMAIL` | `jason@jtslay.com` | After JWT validation, only this email may use admin (defense in depth beside the Access policy). |
+
+Protect **`bones.jtslay.com/admin*`** in Cloudflare Zero Trust (Allow: `jason@jtslay.com`). Access injects the JWT header; the server verifies signature, `aud`, and email.
 | `BONES_BOT_DELAY_MS` | `900` | Pause between bot actions (server-side) so turns are visible in the UI |
 
 ## Develop

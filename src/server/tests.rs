@@ -19,6 +19,7 @@ fn fresh_state(web_dir: PathBuf) -> AppState {
         channels,
         web_dir,
         pushover: None,
+        admin: None,
     }
 }
 

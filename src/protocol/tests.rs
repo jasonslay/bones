@@ -39,6 +39,7 @@ fn sample_view() -> GameView {
         message: "Select scoring dice".into(),
         winner_id: None,
         action_deadline_ms: None,
+        event_log: Vec::new(),
     }
 }
 

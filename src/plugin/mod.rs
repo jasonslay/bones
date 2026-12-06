@@ -64,6 +64,7 @@ pub struct NetChannels {
     pub store: Option<Store>,
     pub bevy_tick_ms: Arc<AtomicU64>,
     pub wake: Wake,
+    pub admin_queue: crate::admin::AdminQueue,
 }
 
 impl NetChannels {
@@ -82,6 +83,7 @@ impl NetChannels {
                 .lock()
                 .ok()
                 .is_some_and(|q| !q.is_empty())
+            || self.admin_queue.has_pending()
     }
 }
 
@@ -156,6 +158,7 @@ impl Plugin for BonesGamePlugin {
 
 fn process_net_commands(world: &mut World) {
     let channels = world.resource::<NetChannels>().clone();
+    crate::admin::drain_admin_ops(world, &channels.admin_queue);
     apply_remote_events(world, &channels);
     pull_store_updates(world, &channels);
 

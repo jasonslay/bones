@@ -28,6 +28,7 @@ pub struct AppState {
     pub channels: NetChannels,
     pub web_dir: PathBuf,
     pub pushover: Option<crate::report::Pushover>,
+    pub admin: Option<crate::admin::CfAccessConfig>,
 }
 
 pub fn new_channels(store: Option<crate::store::Store>) -> NetChannels {
@@ -42,6 +43,7 @@ pub fn new_channels(store: Option<crate::store::Store>) -> NetChannels {
         store,
         bevy_tick_ms: Arc::new(AtomicU64::new(0)),
         wake: crate::plugin::Wake::new(),
+        admin_queue: crate::admin::AdminQueue::new(),
     }
 }
 
@@ -50,10 +52,15 @@ pub async fn serve(channels: NetChannels, web_dir: PathBuf, addr: SocketAddr) {
     if pushover.is_some() {
         tracing::info!("bug reports enabled (pushover)");
     }
+    let admin = crate::admin::CfAccessConfig::from_env();
+    if admin.is_some() {
+        tracing::info!("admin UI enabled at /admin (Cloudflare Access)");
+    }
     let state = AppState {
         channels: channels.clone(),
         web_dir: web_dir.clone(),
         pushover,
+        admin,
     };
 
     let app = router(state);
@@ -116,6 +123,9 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(readiness))
         .route("/report", post(crate::report::handle))
         .route("/ws", get(ws_handler))
+        .route("/admin", get(crate::admin::admin_page))
+        .route("/admin/api/rooms", get(crate::admin::api_list))
+        .route("/admin/api/rooms/{code}", get(crate::admin::api_room))
         .route("/", get(index_page))
         .route("/g/{code}", get(index_page))
         .fallback_service(
@@ -167,9 +177,22 @@ async fn readiness(State(state): State<AppState>) -> impl IntoResponse {
     (StatusCode::OK, "ok")
 }
 
+pub fn asset_ver_pub(web_dir: &Path) -> String {
+    asset_ver(web_dir)
+}
+
 fn asset_ver(web_dir: &Path) -> String {
     let mut max = 0u64;
-    for name in ["app.js", "scoring.js", "styles.css", "index.html", "qr.js"] {
+    for name in [
+        "app.js",
+        "scoring.js",
+        "styles.css",
+        "index.html",
+        "qr.js",
+        "admin.js",
+        "admin.css",
+        "admin.html",
+    ] {
         if let Ok(meta) = std::fs::metadata(web_dir.join(name))
             && let Ok(modified) = meta.modified()
             && let Ok(dur) = modified.duration_since(UNIX_EPOCH)
