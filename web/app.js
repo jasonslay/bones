@@ -45,6 +45,8 @@ const state = {
   reconnecting: false,
   /** True after Create/Join until we render table state (avoids dropping early `state`). */
   pendingTable: false,
+  /** Ignore stale `joined` from auto-rejoin while opening a new table via Create. */
+  awaitingGameCreated: false,
   reportLog: [],
   lastReportSnapshot: null,
 };
@@ -146,13 +148,20 @@ function renderInviteQr(url) {
   const renderSVG = window.renderInviteQrSvg;
   if (!frame || typeof renderSVG !== "function" || frame.dataset.url === url) return;
   frame.dataset.url = url;
-  frame.innerHTML = renderSVG(url, {
+  let svgMarkup;
+  try {
+    svgMarkup = renderSVG(url, {
     ecc: "M",
     border: 2,
     pixelSize: 4,
     whiteColor: "#f3ead7",
     blackColor: "#1a1410",
-  });
+    });
+  } catch (err) {
+    console.error(err);
+    return;
+  }
+  frame.innerHTML = svgMarkup;
   const svg = frame.querySelector("svg");
   if (svg) {
     svg.setAttribute("aria-hidden", "true");
@@ -387,8 +396,16 @@ function onServer(msg) {
       showHomeError(msg.message);
       toast(msg.message);
       break;
-    case "game_created":
     case "joined":
+      if (state.awaitingGameCreated) {
+        break;
+      }
+      // fall through with game_created handling
+      /* falls through */
+    case "game_created":
+      if (msg.type === "game_created") {
+        state.awaitingGameCreated = false;
+      }
       state.boundCode = String(msg.code || "").toUpperCase();
       state.reconnecting = false;
       state.pendingTable = true;
@@ -560,6 +577,7 @@ function goHome(message) {
   state.selected = new Set();
   state.reconnecting = false;
   state.pendingTable = false;
+  state.awaitingGameCreated = false;
   forgetRoom();
   history.replaceState(null, "", "/");
   const wrap = $("join-code-wrap");
@@ -1550,14 +1568,17 @@ async function boot() {
 
     const intent = e.submitter?.value || "create";
     try {
-      await connect();
       if (intent === "create") {
         history.replaceState(null, "", "/");
-        beginTableIntent();
-        send({ type: "leave_game" });
+        forgetRoom();
         state.game = null;
         state.boundCode = null;
-        forgetRoom();
+        beginTableIntent();
+        state.awaitingGameCreated = true;
+        dropSocket();
+      }
+      await connect();
+      if (intent === "create") {
         send({ type: "create_game", name, seat_key: rotateSeatKey() });
         return;
       }
