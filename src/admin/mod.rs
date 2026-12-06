@@ -6,9 +6,10 @@ use crate::game::Room;
 use crate::plugin::NetChannels;
 use crate::protocol::{GameLogEntry, GameMode, GamePhase};
 use axum::Json;
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{Html, IntoResponse};
+use axum::response::{Html, IntoResponse, Response};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -258,6 +259,31 @@ pub async fn api_room(
     }
 }
 
+pub async fn admin_css(State(state): State<crate::server::AppState>) -> impl IntoResponse {
+    serve_static(&state, "admin.css", "text/css; charset=utf-8").await
+}
+
+pub async fn admin_js(State(state): State<crate::server::AppState>) -> impl IntoResponse {
+    serve_static(&state, "admin.js", "application/javascript; charset=utf-8").await
+}
+
+async fn serve_static(
+    state: &crate::server::AppState,
+    name: &str,
+    content_type: &'static str,
+) -> Response {
+    let path = state.web_dir.join(name);
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::from(bytes))
+            .unwrap_or_else(|_| Response::new(Body::empty())),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 pub async fn admin_page(
     State(state): State<crate::server::AppState>,
     headers: HeaderMap,
@@ -279,10 +305,13 @@ pub async fn admin_page(
     let page = std::fs::read_to_string(state.web_dir.join("admin.html"))
         .unwrap_or_else(|_| "<p>admin.html missing</p>".into())
         .replace(
-            "href=\"/admin.css\"",
-            &format!("href=\"/admin.css?v={ver}\""),
+            "href=\"/admin/static/admin.css\"",
+            &format!("href=\"/admin/static/admin.css?v={ver}\""),
         )
-        .replace("src=\"/admin.js\"", &format!("src=\"/admin.js?v={ver}\""));
+        .replace(
+            "src=\"/admin/static/admin.js\"",
+            &format!("src=\"/admin/static/admin.js?v={ver}\""),
+        );
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::CACHE_CONTROL,
