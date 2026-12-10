@@ -47,3 +47,49 @@ jobs:
 
       - name: Scoring fixtures (JS)
         run: node scripts/check-scoring-fixtures.mjs
+
+  e2e:
+    runs-on: ubuntu-24.04
+    needs: rust
+    env:
+      VALKEY_URL: ""
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install JS test deps
+        run: npm install --no-save playwright-core@1.49.0
+
+      - name: Install Playwright Chromium
+        run: npx playwright-core install chromium --with-deps
+
+      - name: Start Bones for browser tests
+        run: |
+          BONES_ADDR=127.0.0.1:18080 VALKEY_URL= cargo run --release --quiet &
+          echo $! > /tmp/bones-e2e.pid
+          for i in $(seq 1 120); do
+            curl -sf http://127.0.0.1:18080/healthz && exit 0
+            sleep 1
+          done
+          echo "server failed to start"
+          exit 1
+
+      - name: End-to-end smoke (desktop + mobile + returning user)
+        env:
+          BONES_E2E_URL: http://127.0.0.1:18080
+        run: npm run test:e2e
+
+      - name: Stop e2e server
+        if: always()
+        run: kill "$(cat /tmp/bones-e2e.pid)" 2>/dev/null || true

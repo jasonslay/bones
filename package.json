@@ -1,0 +1,27 @@
+{
+  "name": "bones",
+  "version": "1.0.0",
+  "description": "[![CI](https://github.com/jasonslay/bones/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jasonslay/bones/actions/workflows/ci.yml) [![Build and push to GHCR](https://github.com/jasonslay/bones/actions/workflows/docker-publish.yml/badge.svg?branch=main)](https://github.com/jasonslay/bones/actions/workflows/docker-publish.yml) [![MIT license](https://img.shields.io/github/license/jasonslay/bones)](LICENSE) [![Rust 1.100.1](https://img.shields.io/badge/rust-1.100.1-orange?logo=rust)](rust-toolchain.toml) [![production](https://img.shields.io/website?url=https%3A%2F%2Fbones.jtslay.com&label=bones.jtslay.com)](https://bones.jtslay.com)",
+  "main": "index.js",
+  "directories": {
+    "test": "tests"
+  },
+  "scripts": {
+    "test:e2e": "node tests/e2e/smoke.mjs",
+    "test:e2e:returning": "node tests/e2e/returning-user-create.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jasonslay/bones.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/jasonslay/bones/issues"
+  },
+  "homepage": "https://github.com/jasonslay/bones#readme",
+  "devDependencies": {
+    "playwright-core": "^1.49.0"
+  }
+}

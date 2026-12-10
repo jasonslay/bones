@@ -205,12 +205,15 @@ function socketLooksAlive() {
   );
 }
 
+let connectEpoch = 0;
+
 function dropSocket() {
-  const ws = state.ws;
-  if (!ws) return;
-  state.ws = null;
+  connectEpoch += 1;
   connecting = null;
+  const ws = state.ws;
+  state.ws = null;
   state.playerId = null;
+  if (!ws) return;
   try {
     ws.close();
   } catch {
@@ -224,12 +227,44 @@ function wsUrl() {
 }
 
 let connecting = null;
+let connectingEpoch = null;
+let createWatchdogTimer = null;
+
+function clearCreateWatchdog() {
+  if (createWatchdogTimer) {
+    clearTimeout(createWatchdogTimer);
+    createWatchdogTimer = null;
+  }
+}
+
+function createWatchdogMs() {
+  const fromWindow = globalThis.__BONES_CREATE_WATCHDOG_MS;
+  return typeof fromWindow === "number" && fromWindow >= 500 ? fromWindow : 12_000;
+}
+
+function armCreateWatchdog() {
+  clearCreateWatchdog();
+  createWatchdogTimer = setTimeout(() => {
+    createWatchdogTimer = null;
+    if (!state.awaitingGameCreated) return;
+    if (state.boundCode || state.game?.code) return;
+    state.awaitingGameCreated = false;
+    state.pendingTable = false;
+    goHome("Could not create a game — try again");
+  }, createWatchdogMs());
+}
 
 function connect() {
-  if (state.ws?.readyState === WebSocket.OPEN && state.playerId) {
+  if (
+    state.ws?.readyState === WebSocket.OPEN &&
+    state.playerId &&
+    connectingEpoch === connectEpoch
+  ) {
     return Promise.resolve(state.ws);
   }
-  if (connecting) return connecting;
+  if (connecting && connectingEpoch === connectEpoch) return connecting;
+  const epoch = connectEpoch;
+  connectingEpoch = epoch;
   connecting = new Promise((resolve, reject) => {
     const ws = new WebSocket(wsUrl());
     state.ws = ws;
@@ -277,19 +312,25 @@ function connect() {
         console.error(e);
         toast("Something went wrong updating the table — try refresh");
       }
-      if (msg.type === "welcome") succeed(ws);
+      if (msg.type === "welcome") {
+        if (connectEpoch !== epoch) return;
+        succeed(ws);
+      }
     });
     ws.addEventListener("close", () => {
       if (!settled) {
         fail(new Error("Disconnected"));
         return;
       }
-      if (state.ws !== ws) return;
+      if (state.ws !== ws || connectEpoch !== epoch) return;
       if (lastRoomCode()) scheduleReconnect("Connection lost — reclaiming your seat…");
       else toast("Disconnected — refresh to rejoin");
     });
   }).finally(() => {
-    connecting = null;
+    if (connectingEpoch === epoch) {
+      connecting = null;
+      connectingEpoch = null;
+    }
   });
   return connecting;
 }
@@ -362,6 +403,13 @@ function send(msg) {
   if (state.ws?.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify(msg));
   }
+}
+
+function requireSend(msg) {
+  if (state.ws?.readyState !== WebSocket.OPEN) {
+    throw new Error("Not connected — try again");
+  }
+  state.ws.send(JSON.stringify(msg));
 }
 
 function requestSync() {
@@ -1638,8 +1686,11 @@ async function boot() {
         dropSocket();
       }
       await connect();
+      if (state.ws?.readyState !== WebSocket.OPEN || !state.playerId) {
+        throw new Error("Not connected — try again");
+      }
       if (intent === "create") {
-        send({ type: "create_game", name, seat_key: rotateSeatKey() });
+        requireSend({ type: "create_game", name, seat_key: rotateSeatKey() });
         return;
       }
       let joinCode = ($("join-code").value || pathCode()).trim().toUpperCase();
@@ -1654,6 +1705,8 @@ async function boot() {
       rememberRoom(joinCode);
       applyInvite(joinCode);
     } catch (err) {
+      state.awaitingGameCreated = false;
+      state.pendingTable = false;
       showHomeError(err.message || "Connection failed");
     }
   });
