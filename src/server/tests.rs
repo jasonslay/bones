@@ -196,6 +196,7 @@ fn game_log_served_from_valkey_until_deleted() {
         connected: true,
         forfeited: false,
         is_bot: false,
+        bot_difficulty: Default::default(),
     };
     let room = crate::game::Room::new("VLG01".into(), host);
     let token = room.log_token;

@@ -15,6 +15,7 @@ fn player(name: &str) -> Player {
         connected: true,
         forfeited: false,
         is_bot: false,
+        bot_difficulty: Default::default(),
     }
 }
 
@@ -49,6 +50,23 @@ fn host_can_add_and_remove_bots_in_lobby() {
 }
 
 #[test]
+fn host_can_set_each_bot_difficulty() {
+    use crate::protocol::BotDifficulty;
+    let mut room = Room::new("BDIF".into(), player("Host"));
+    let host_id = room.host_id;
+    room.add_bot().unwrap();
+    room.add_bot().unwrap();
+    let bot_a = room.players[1].id;
+    let bot_b = room.players[2].id;
+    room.set_bot_difficulty(host_id, bot_a, BotDifficulty::Easy)
+        .unwrap();
+    room.set_bot_difficulty(host_id, bot_b, BotDifficulty::Hard)
+        .unwrap();
+    assert_eq!(room.players[1].bot_difficulty, BotDifficulty::Easy);
+    assert_eq!(room.players[2].bot_difficulty, BotDifficulty::Hard);
+}
+
+#[test]
 fn rolls_append_to_event_log() {
     let mut room = room_with_two();
     let id = room.players[0].id;
@@ -75,7 +93,7 @@ fn board_threshold_enforced() {
 fn host_can_switch_to_farkle() {
     let mut room = Room::new("FARK".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Farkle, Some(60), 500, None, None, None)
+    room.update_settings(GameMode::Farkle, Some(60), 500, None, None)
         .unwrap();
     assert_eq!(room.mode, GameMode::Farkle);
     assert_eq!(room.board_threshold, 500);
@@ -100,7 +118,7 @@ fn host_can_switch_to_farkle() {
 fn settings_locked_after_start() {
     let mut room = room_with_two();
     assert!(
-        room.update_settings(GameMode::Farkle, Some(60), 500, None, None, None)
+        room.update_settings(GameMode::Farkle, Some(60), 500, None, None)
             .is_err()
     );
 }
@@ -119,7 +137,7 @@ fn idle_forfeit_defaults_off() {
 fn custom_board_threshold_enforced() {
     let mut room = Room::new("CUST".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Bones, None, 2_000, None, None, None)
+    room.update_settings(GameMode::Bones, None, 2_000, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 2_000);
     start_for_tests(&mut room);
@@ -141,18 +159,18 @@ fn invalid_board_threshold_rejected() {
     let mut room = Room::new("BAD".into(), player("A"));
     // 2 × 6_000 exceeds the default 10,000 limit.
     assert!(
-        room.update_settings(GameMode::Bones, None, 6_000, None, None, None)
+        room.update_settings(GameMode::Bones, None, 6_000, None, None)
             .is_err()
     );
     assert_eq!(room.board_threshold, 1_000);
     assert!(
-        room.update_settings(GameMode::Bones, None, 1_000, Some(1_500), None, None)
+        room.update_settings(GameMode::Bones, None, 1_000, Some(1_500), None)
             .is_err()
     );
-    room.update_settings(GameMode::Bones, None, 750, None, None, None)
+    room.update_settings(GameMode::Bones, None, 750, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 750);
-    room.update_settings(GameMode::Bones, None, 2_000, Some(10_000), None, None)
+    room.update_settings(GameMode::Bones, None, 2_000, Some(10_000), None)
         .unwrap();
     assert_eq!(room.win_score, 10_000);
 }
@@ -160,17 +178,17 @@ fn invalid_board_threshold_rejected() {
 #[test]
 fn switching_mode_resets_board_threshold_to_game_default() {
     let mut room = Room::new("SNAP".into(), player("A"));
-    room.update_settings(GameMode::Bones, None, 2_000, None, None, None)
+    room.update_settings(GameMode::Bones, None, 2_000, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 2_000);
-    room.update_settings(GameMode::Farkle, None, 2_000, None, None, None)
+    room.update_settings(GameMode::Farkle, None, 2_000, None, None)
         .unwrap();
     assert_eq!(room.mode, GameMode::Farkle);
     assert_eq!(room.board_threshold, 500);
-    room.update_settings(GameMode::Farkle, None, 750, None, None, None)
+    room.update_settings(GameMode::Farkle, None, 750, None, None)
         .unwrap();
     assert_eq!(room.board_threshold, 750);
-    room.update_settings(GameMode::Bones, None, 750, None, None, None)
+    room.update_settings(GameMode::Bones, None, 750, None, None)
         .unwrap();
     assert_eq!(room.mode, GameMode::Bones);
     assert_eq!(room.board_threshold, 1_000);
@@ -180,7 +198,7 @@ fn switching_mode_resets_board_threshold_to_game_default() {
 fn idle_forfeit_can_be_disabled() {
     let mut room = Room::new("OFF".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Bones, None, 1_000, None, None, None)
+    room.update_settings(GameMode::Bones, None, 1_000, None, None)
         .unwrap();
     assert!(room.idle_timeout_secs.is_none());
     start_for_tests(&mut room);
@@ -193,12 +211,12 @@ fn idle_forfeit_can_be_disabled() {
 fn idle_forfeit_allows_longer_lobby_options() {
     let mut room = Room::new("LONG".into(), player("A"));
     for secs in [600, 900, 1_200, 1_800] {
-        room.update_settings(GameMode::Bones, Some(secs), 1_000, None, None, None)
+        room.update_settings(GameMode::Bones, Some(secs), 1_000, None, None)
             .unwrap();
         assert_eq!(room.idle_timeout_secs, Some(secs));
     }
     assert!(
-        room.update_settings(GameMode::Bones, Some(7 * 60), 1_000, None, None, None)
+        room.update_settings(GameMode::Bones, Some(7 * 60), 1_000, None, None)
             .is_err()
     );
     assert_eq!(format_duration_secs(1_800), "30 minutes");
@@ -208,7 +226,7 @@ fn idle_forfeit_allows_longer_lobby_options() {
 fn farkle_three_pairs_does_not_bust() {
     let mut room = Room::new("PAIR".into(), player("A"));
     room.players.push(player("B"));
-    room.update_settings(GameMode::Farkle, Some(60), 500, None, None, None)
+    room.update_settings(GameMode::Farkle, Some(60), 500, None, None)
         .unwrap();
     start_for_tests(&mut room);
     let id = room.players[0].id;
@@ -234,6 +252,7 @@ fn reclaim_keeps_host() {
             connected: false,
             forfeited: false,
             is_bot: false,
+            bot_difficulty: Default::default(),
         },
     );
     room.players.push(player("Guest"));
