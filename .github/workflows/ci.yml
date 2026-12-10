@@ -85,16 +85,15 @@ jobs:
           echo "server failed to start"
           exit 1
 
-      - name: End-to-end smoke (desktop + mobile)
+      - name: End-to-end smoke (desktop + mobile + returning user)
         env:
           BONES_E2E_URL: http://127.0.0.1:18080
         run: npm run test:e2e
 
-      - name: Create race fails on broken client shim
-        run: node scripts/repro-stale-connecting.mjs http://127.0.0.1:18080
-
-      - name: Create race passes on shipped client
-        run: FIXED=1 node scripts/repro-stale-connecting.mjs http://127.0.0.1:18080
+      - name: Main client regression (happy path + silent-create class)
+        env:
+          BONES_E2E_URL: http://127.0.0.1:18080
+        run: bash scripts/e2e-compare-main-client.sh
 
       - name: Stop e2e server
         if: always()

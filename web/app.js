@@ -228,6 +228,31 @@ function wsUrl() {
 
 let connecting = null;
 let connectingEpoch = null;
+let createWatchdogTimer = null;
+
+function clearCreateWatchdog() {
+  if (createWatchdogTimer) {
+    clearTimeout(createWatchdogTimer);
+    createWatchdogTimer = null;
+  }
+}
+
+function createWatchdogMs() {
+  const fromWindow = globalThis.__BONES_CREATE_WATCHDOG_MS;
+  return typeof fromWindow === "number" && fromWindow >= 500 ? fromWindow : 12_000;
+}
+
+function armCreateWatchdog() {
+  clearCreateWatchdog();
+  createWatchdogTimer = setTimeout(() => {
+    createWatchdogTimer = null;
+    if (!state.awaitingGameCreated) return;
+    if (state.boundCode || state.game?.code) return;
+    state.awaitingGameCreated = false;
+    state.pendingTable = false;
+    goHome("Could not create a game — try again");
+  }, createWatchdogMs());
+}
 
 function connect() {
   if (
