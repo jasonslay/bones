@@ -591,30 +591,38 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
 }
 
 .lobby-bot-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "name remove"
+    "controls controls";
+  gap: 0.45rem 0.5rem;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
+  padding: 0.15rem 0;
+}
+
+.lobby-bot-head {
+  display: contents;
 }
 
 .lobby-bot-name {
+  grid-area: name;
   font-family: var(--font-brand);
   font-size: 1.2rem;
   letter-spacing: 0.04em;
   min-width: 0;
-  flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 
-.lobby-bot-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  flex-shrink: 0;
+.lobby-bot-controls {
+  grid-area: controls;
+  min-width: 0;
 }
 
 .bot-difficulty {
   display: flex;
+  width: 100%;
+  max-width: 100%;
   border: 1px solid rgba(243, 234, 215, 0.18);
   border-radius: 6px;
   overflow: hidden;
@@ -622,11 +630,14 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
 
 .bot-difficulty-btn {
   font: inherit;
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.02em;
   line-height: 1.15;
-  padding: 0.3rem 0.42rem;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.25rem;
   white-space: nowrap;
   border: 0;
   background: transparent;
@@ -649,9 +660,27 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
 }
 
 .lobby-bot-remove {
-  min-width: 1.75rem;
-  padding-left: 0.35rem;
-  padding-right: 0.35rem;
+  grid-area: remove;
+  align-self: start;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+@media (min-width: 28rem) {
+  .lobby-bot-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+    grid-template-areas: "name controls remove";
+    column-gap: 0.65rem;
+  }
+
+  .bot-difficulty-btn {
+    flex: 0 1 auto;
+    min-height: 2.25rem;
+    padding: 0.35rem 0.55rem;
+  }
 }
 
 .lobby-bots-hint {

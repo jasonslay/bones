@@ -983,11 +983,21 @@ function ensureLobbyBotRow(list, botId) {
   li = document.createElement("li");
   li.className = "lobby-bot-row";
   li.dataset.botId = botId;
+  const head = document.createElement("div");
+  head.className = "lobby-bot-head";
   const name = document.createElement("span");
   name.className = "lobby-bot-name";
-  li.appendChild(name);
-  const actions = document.createElement("div");
-  actions.className = "lobby-bot-actions";
+  head.appendChild(name);
+  const rm = document.createElement("button");
+  rm.type = "button";
+  rm.className = "btn tiny ghost lobby-bot-remove";
+  rm.textContent = "×";
+  rm.title = "Remove bot";
+  rm.setAttribute("aria-label", "Remove bot");
+  head.appendChild(rm);
+  li.appendChild(head);
+  const controls = document.createElement("div");
+  controls.className = "lobby-bot-controls";
   const seg = document.createElement("div");
   seg.className = "bot-difficulty";
   seg.setAttribute("role", "group");
@@ -1001,15 +1011,8 @@ function ensureLobbyBotRow(list, botId) {
     btn.setAttribute("aria-label", d.label);
     seg.appendChild(btn);
   }
-  actions.appendChild(seg);
-  const rm = document.createElement("button");
-  rm.type = "button";
-  rm.className = "btn tiny ghost lobby-bot-remove";
-  rm.textContent = "×";
-  rm.title = "Remove bot";
-  rm.setAttribute("aria-label", "Remove bot");
-  actions.appendChild(rm);
-  li.appendChild(actions);
+  controls.appendChild(seg);
+  li.appendChild(controls);
   list.appendChild(li);
   return li;
 }
