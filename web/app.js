@@ -895,7 +895,8 @@ function renderRules(g) {
   const boardKey = g.board_threshold == null ? "default" : String(g.board_threshold);
   const winKey = g.win_score == null ? "default" : String(g.win_score);
   const shuffleKey = g.shuffle_player_order ? "1" : "0";
-  const key = `${mode}:${idleKey}:${boardKey}:${winKey}:${shuffleKey}`;
+  const botKey = g.bot_difficulty || "normal";
+  const key = `${mode}:${idleKey}:${boardKey}:${winKey}:${shuffleKey}:${botKey}`;
   if (list.dataset.rulesKey === key) return;
   list.dataset.rulesKey = key;
   list.innerHTML = rulesForGame(g).map((item) => `<li>${item}</li>`).join("");
@@ -991,6 +992,15 @@ function renderLobbyBots(g) {
   addBtn.classList.toggle("hidden", !isHost);
   addBtn.disabled = atCap;
   addBtn.title = atCap ? `Table is full (${MAX_PLAYERS} players)` : "";
+
+  const difficulty = $("bot-difficulty");
+  if (difficulty) {
+    difficulty.disabled = !isHost;
+    const value = g.bot_difficulty === "easy" || g.bot_difficulty === "hard" ? g.bot_difficulty : "normal";
+    if (document.activeElement !== difficulty) {
+      difficulty.value = value;
+    }
+  }
 }
 
 let lobbySettingsSyncing = false;
@@ -1089,6 +1099,9 @@ function sendLobbySettings() {
   const board_threshold = currentBoardThreshold();
   const win_score = currentWinScore();
   const shuffle_player_order = !!$("shuffle-player-order")?.checked;
+  const rawBotDifficulty = $("bot-difficulty")?.value;
+  const bot_difficulty =
+    rawBotDifficulty === "easy" || rawBotDifficulty === "hard" ? rawBotDifficulty : "normal";
   const sameIdle =
     (g.idle_timeout_secs == null && idle_timeout_secs == null) ||
     g.idle_timeout_secs === idle_timeout_secs;
@@ -1097,7 +1110,8 @@ function sendLobbySettings() {
     sameIdle &&
     g.board_threshold === board_threshold &&
     winScore(g) === win_score &&
-    !!g.shuffle_player_order === shuffle_player_order
+    !!g.shuffle_player_order === shuffle_player_order &&
+    (g.bot_difficulty || "normal") === bot_difficulty
   ) {
     return;
   }
@@ -1108,6 +1122,7 @@ function sendLobbySettings() {
     board_threshold,
     win_score,
     shuffle_player_order,
+    bot_difficulty,
   });
 }
 
@@ -1669,6 +1684,7 @@ async function boot() {
   });
   $("idle-timeout")?.addEventListener("change", sendLobbySettings);
   $("shuffle-player-order")?.addEventListener("change", sendLobbySettings);
+  $("bot-difficulty")?.addEventListener("change", sendLobbySettings);
   const boardThreshold = $("board-threshold");
   if (boardThreshold) {
     boardThreshold.dataset.boardLast = boardThreshold.value;

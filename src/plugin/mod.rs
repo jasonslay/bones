@@ -269,6 +269,7 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
             board_threshold,
             win_score,
             shuffle_player_order,
+            bot_difficulty,
         } => {
             with_room_mut(world, channels, player_id, |room| {
                 if player_id != room.host_id {
@@ -282,6 +283,7 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
                         threshold,
                         win_score,
                         shuffle_player_order,
+                        bot_difficulty,
                     )
                 }
             });

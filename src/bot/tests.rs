@@ -1,6 +1,6 @@
 use super::*;
 use crate::game::{Player, Room};
-use crate::protocol::GamePhase;
+use crate::protocol::{BotDifficulty, GamePhase};
 use uuid::Uuid;
 
 fn bot_player(name: &str) -> Player {
@@ -242,4 +242,62 @@ fn repro_ka5jx_four_twos_and_five_off_board() {
         apply(&mut room, bot_id, action2).expect("keep+roll must be legal");
         assert!(act(&mut room, bot_id) || room.current_player().unwrap().id != bot_id);
     });
+}
+
+#[test]
+fn hard_bot_pushes_with_one_die_left_normal_banks() {
+    let mut room = Room::new("PUSH".into(), human("Host"));
+    let b = bot_player("Bot 1");
+    let bot_id = b.id;
+    room.players.push(b);
+    room.win_score = 10_000;
+    room.board_threshold = 500;
+    crate::game::with_forced_round_starter(1, || room.start().unwrap());
+    room.turn_index = 1;
+    room.players[1].on_board = true;
+    room.turn_points = 200;
+    room.dice = vec![5, 2];
+    room.awaiting_keep = true;
+    room.bust_showing = false;
+
+    room.bot_difficulty = BotDifficulty::Normal;
+    assert!(matches!(
+        decide(&room, bot_id),
+        Some(BotAction::Bank { .. })
+    ));
+
+    room.bot_difficulty = BotDifficulty::Hard;
+    assert!(matches!(
+        decide(&room, bot_id),
+        Some(BotAction::Roll { .. })
+    ));
+}
+
+#[test]
+fn hard_bot_steals_marginal_offer_normal_declines() {
+    let mut room = Room::new("STL2".into(), human("A"));
+    let b = bot_player("Bot 1");
+    let bot_id = b.id;
+    room.players.push(b);
+    room.players.push(human("C"));
+    room.win_score = 10_000;
+    room.board_threshold = 500;
+    crate::game::with_forced_round_starter(0, || room.start().unwrap());
+    room.players[1].on_board = true;
+    room.phase = GamePhase::StealWindow;
+    room.pending_bank = Some(crate::game::PendingBank {
+        player_id: room.players[0].id,
+        points: 200,
+        leftover: 3,
+    });
+    room.turn_index = 0;
+
+    room.bot_difficulty = BotDifficulty::Normal;
+    assert!(matches!(
+        decide(&room, bot_id),
+        Some(BotAction::DeclineSteal)
+    ));
+
+    room.bot_difficulty = BotDifficulty::Hard;
+    assert!(matches!(decide(&room, bot_id), Some(BotAction::Steal)));
 }
