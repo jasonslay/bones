@@ -595,6 +595,7 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 .lobby-bot-name {
@@ -621,12 +622,12 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
 
 .bot-difficulty-btn {
   font: inherit;
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  padding: 0.28rem 0.38rem;
-  min-width: 1.65rem;
+  letter-spacing: 0.02em;
+  line-height: 1.15;
+  padding: 0.3rem 0.42rem;
+  white-space: nowrap;
   border: 0;
   background: transparent;
   color: var(--ivory-dim);

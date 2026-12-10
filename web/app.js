@@ -955,19 +955,26 @@ function renderLobbySettings(g) {
 }
 
 const BOT_DIFFICULTIES = [
-  { id: "easy", label: "E", title: "Easy" },
-  { id: "normal", label: "N", title: "Normal" },
-  { id: "hard", label: "H", title: "Hard" },
+  { id: "easy", label: "Easy" },
+  { id: "normal", label: "Normal" },
+  { id: "hard", label: "Hard" },
 ];
 
 function normalizeBotDifficulty(value) {
   return value === "easy" || value === "hard" ? value : "normal";
 }
 
+function botDifficultyLabel(value) {
+  const d = normalizeBotDifficulty(value);
+  if (d === "easy") return "Easy";
+  if (d === "hard") return "Hard";
+  return "Normal";
+}
+
 function botDifficultyBadge(value) {
   const d = normalizeBotDifficulty(value);
   if (d === "normal") return "";
-  return ` · ${d === "easy" ? "E" : "H"}`;
+  return ` · ${botDifficultyLabel(value)}`;
 }
 
 function ensureLobbyBotRow(list, botId) {
@@ -990,9 +997,8 @@ function ensureLobbyBotRow(list, botId) {
     btn.type = "button";
     btn.className = "bot-difficulty-btn";
     btn.dataset.difficulty = d.id;
-    btn.title = d.title;
     btn.textContent = d.label;
-    btn.setAttribute("aria-label", d.title);
+    btn.setAttribute("aria-label", d.label);
     seg.appendChild(btn);
   }
   actions.appendChild(seg);
@@ -1025,15 +1031,11 @@ function renderLobbyBots(g) {
     const li = ensureLobbyBotRow(list, bot.id);
     li.querySelector(".lobby-bot-name").textContent = bot.name;
     const diff = normalizeBotDifficulty(bot.bot_difficulty);
-    const group = li.querySelector(".bot-difficulty");
-    const focusInside = group?.contains(document.activeElement);
-    if (!focusInside) {
-      li.querySelectorAll(".bot-difficulty-btn").forEach((btn) => {
-        const on = btn.dataset.difficulty === diff;
-        btn.setAttribute("aria-pressed", on ? "true" : "false");
-        btn.disabled = !isHost;
-      });
-    }
+    li.querySelectorAll(".bot-difficulty-btn").forEach((btn) => {
+      const on = btn.dataset.difficulty === diff;
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      btn.disabled = !isHost;
+    });
     li.querySelector(".lobby-bot-remove")?.classList.toggle("hidden", !isHost);
   }
   list.querySelectorAll("[data-bot-id]").forEach((li) => {
@@ -1737,6 +1739,12 @@ async function boot() {
       if (normalizeBotDifficulty(current?.bot_difficulty) === normalizeBotDifficulty(bot_difficulty)) {
         return;
       }
+      li.querySelectorAll(".bot-difficulty-btn").forEach((btn) => {
+        btn.setAttribute(
+          "aria-pressed",
+          btn.dataset.difficulty === bot_difficulty ? "true" : "false",
+        );
+      });
       send({ type: "set_bot_difficulty", player_id: botId, bot_difficulty });
       return;
     }
