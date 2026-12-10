@@ -1,10 +1,18 @@
 use super::*;
 use crate::game;
+use crate::plugin::BonesGamePlugin;
+use crate::protocol::ClientMessage;
 use crate::store::{Store, StoreRef};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use bevy::app::ScheduleRunnerPlugin;
+use bevy::prelude::*;
+use futures_util::{SinkExt, StreamExt};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
+use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -224,6 +232,175 @@ fn game_log_served_from_valkey_until_deleted() {
     ));
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body.contains("no longer available"));
+}
+
+fn spawn_bevy_loop(channels: crate::plugin::NetChannels) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins.build().disable::<ScheduleRunnerPlugin>())
+            .insert_resource(channels.clone())
+            .add_plugins(BonesGamePlugin);
+        loop {
+            channels
+                .bevy_tick_ms
+                .store(game::now_ms(), Ordering::Relaxed);
+            app.update();
+            if app.should_exit().is_some() {
+                break;
+            }
+            if channels.has_pending()
+                || crate::plugin::timeout_due(app.world())
+                || crate::plugin::bot_due(app.world())
+            {
+                continue;
+            }
+            let wait = crate::plugin::next_idle_wait(app.world());
+            channels.wake.wait_timeout(wait);
+        }
+    })
+}
+
+async fn ws_recv_text(
+    ws: &mut (impl StreamExt<Item = Result<WsMessage, tokio_tungstenite::tungstenite::Error>> + Unpin),
+) -> serde_json::Value {
+    loop {
+        let msg = ws.next().await.expect("ws read").expect("ws frame");
+        if let WsMessage::Text(text) = msg {
+            let v: serde_json::Value = serde_json::from_str(&text).expect("json");
+            if v.get("type").and_then(|t| t.as_str()) == Some("ping") {
+                continue;
+            }
+            return v;
+        }
+    }
+}
+
+type TestWs =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn ws_send(ws: &mut TestWs, msg: &ClientMessage) {
+    let text = serde_json::to_string(msg).expect("serialize");
+    if ws.send(WsMessage::Text(text.into())).await.is_err() {
+        panic!("ws send");
+    }
+}
+
+async fn start_test_server() -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+    let state = fresh_state(web_dir());
+    let bevy = spawn_bevy_loop(state.channels.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let app = router(state);
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .expect("serve");
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    (addr, bevy)
+}
+
+#[tokio::test]
+async fn ws_create_add_bot_start_and_roll() {
+    let (addr, _bevy) = start_test_server().await;
+    let url = format!("ws://{addr}/ws");
+    let (mut ws, _) = connect_async(&url).await.expect("connect");
+
+    let welcome = ws_recv_text(&mut ws).await;
+    assert_eq!(welcome["type"], "welcome");
+    let _player_id: Uuid = welcome["player_id"]
+        .as_str()
+        .expect("player_id")
+        .parse()
+        .expect("uuid");
+
+    ws_send(
+        &mut ws,
+        &ClientMessage::CreateGame {
+            name: "Host".into(),
+            seat_key: Uuid::new_v4(),
+        },
+    )
+    .await;
+
+    let created = ws_recv_text(&mut ws).await;
+    assert_eq!(created["type"], "game_created");
+    let code = created["code"].as_str().expect("code").to_string();
+
+    let lobby = ws_recv_text(&mut ws).await;
+    assert_eq!(lobby["type"], "state");
+    assert_eq!(lobby["phase"], "lobby");
+
+    ws_send(&mut ws, &ClientMessage::AddBot).await;
+    let with_bot = ws_recv_text(&mut ws).await;
+    assert_eq!(with_bot["type"], "state");
+    assert!(
+        with_bot["players"]
+            .as_array()
+            .expect("players")
+            .iter()
+            .any(|p| p["is_bot"].as_bool() == Some(true)),
+        "bot should join the lobby"
+    );
+
+    ws_send(&mut ws, &ClientMessage::StartGame).await;
+    let playing = loop {
+        let msg = ws_recv_text(&mut ws).await;
+        if msg["type"] == "state" && msg["phase"] == "playing" {
+            break msg;
+        }
+        assert_ne!(msg["type"], "error", "unexpected error: {msg}");
+    };
+    assert_eq!(playing["code"], code);
+
+    let host_id = playing["you_are"].as_str().expect("you_are").to_string();
+    let mut view = playing.clone();
+    for _ in 0..60 {
+        if view["current_player_id"].as_str() == Some(host_id.as_str()) {
+            break;
+        }
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws_recv_text(&mut ws))
+            .await
+            .expect("timed out waiting for state");
+        if msg["type"] == "state" {
+            view = msg;
+        }
+    }
+    assert_eq!(
+        view["current_player_id"].as_str(),
+        Some(host_id.as_str()),
+        "host should be up in a two-player table"
+    );
+
+    ws_send(
+        &mut ws,
+        &ClientMessage::Roll {
+            indices: Vec::new(),
+        },
+    )
+    .await;
+
+    let after_roll = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let msg = ws_recv_text(&mut ws).await;
+            if msg["type"] == "state"
+                && (msg["dice"].as_array().is_some_and(|d| !d.is_empty()) || msg["bust"] == true)
+            {
+                return msg;
+            }
+            if msg["type"] == "error" {
+                panic!("roll failed: {msg}");
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for roll state");
+    assert_eq!(after_roll["phase"], "playing");
 }
 
 #[tokio::test]
