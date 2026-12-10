@@ -3,6 +3,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 BASE_URL="${BONES_E2E_URL:-http://127.0.0.1:18080}"
+MAIN_REF="${BONES_MAIN_REF:-origin/main}"
+
+if ! git rev-parse --verify "${MAIN_REF}^{commit}" >/dev/null 2>&1; then
+  git fetch --no-tags --depth=1 origin main
+  MAIN_REF="origin/main"
+fi
 
 cp web/app.js /tmp/bones-pr-app.js
 
