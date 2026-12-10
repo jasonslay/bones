@@ -621,7 +621,7 @@ fn with_room_mut(
         let mut next = room.clone();
         match f(&mut next) {
             Ok(()) => {
-                next.schedule_bot_turn(crate::bot::delay_ms());
+                next.schedule_bot_turn(crate::bot::schedule_delay_ms(&next));
                 *room = next;
                 Ok(())
             }
@@ -880,7 +880,8 @@ fn run_bot_turns(world: &mut World) {
                 .acting_player()
                 .is_some_and(|p| p.is_bot && !p.forfeited)
         {
-            room.schedule_bot_turn(crate::bot::delay_ms());
+            let delay = crate::bot::schedule_delay_ms(&room);
+            room.schedule_bot_turn(delay);
         }
         let should_run = world
             .get::<Room>(entity)
@@ -904,7 +905,8 @@ fn run_bot_turns(world: &mut World) {
             room.bot_action_at_ms = None;
             crate::bot::act_with_context(&mut room, Some(&code), actor);
             if room.acting_player().is_some_and(|p| p.is_bot) {
-                room.schedule_bot_turn(crate::bot::delay_ms());
+                let delay = crate::bot::schedule_delay_ms(&room);
+                room.schedule_bot_turn(delay);
             }
             true
         };
