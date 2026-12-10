@@ -1,7 +1,7 @@
 //! Computer players for multiplayer testing.
 
 use crate::game::Room;
-use crate::protocol::{DEFAULT_BOT_DELAY_MS, GamePhase};
+use crate::protocol::{BotDifficulty, DEFAULT_BOT_DELAY_MS, GamePhase};
 use crate::scoring::{score_held, selection_playable};
 use uuid::Uuid;
 
@@ -60,7 +60,16 @@ fn decide_playing_turn(room: &Room, player_id: Uuid) -> BotAction {
         let dice_left = room.dice.len().saturating_sub(held.used.len());
         let can_bank = room.bank_total_legal(turn_total);
 
-        if can_bank && should_bank_after_keep(room, me.on_board, me.score, turn_total, dice_left) {
+        if can_bank
+            && should_bank_after_keep(
+                room,
+                me.on_board,
+                me.score,
+                turn_total,
+                dice_left,
+                room.bot_difficulty,
+            )
+        {
             return BotAction::Bank { indices };
         }
         return BotAction::Roll {
@@ -79,6 +88,7 @@ fn should_bank_after_keep(
     score: u32,
     turn_total: u32,
     dice_left: usize,
+    difficulty: BotDifficulty,
 ) -> bool {
     if !on_board {
         return turn_total >= room.board_threshold;
@@ -86,7 +96,18 @@ fn should_bank_after_keep(
     if score.saturating_add(turn_total) == room.win_score {
         return true;
     }
-    dice_left == 0 || turn_total >= 400 || dice_left == 1
+    match difficulty {
+        BotDifficulty::Easy => {
+            dice_left == 0
+                || turn_total >= 250
+                || dice_left == 1
+                || (dice_left == 2 && turn_total >= 150)
+        }
+        BotDifficulty::Normal => dice_left == 0 || turn_total >= 400 || dice_left == 1,
+        BotDifficulty::Hard => {
+            dice_left == 0 || turn_total >= 600 || (dice_left == 1 && turn_total >= 350)
+        }
+    }
 }
 
 fn best_keep(
@@ -122,10 +143,16 @@ fn best_keep(
         }
         let replace = match &best {
             None => true,
-            Some((_, prev)) => {
-                held.points > prev.points
-                    || (held.points == prev.points && held.used.len() < prev.used.len())
-            }
+            Some((_, prev)) => match room.bot_difficulty {
+                BotDifficulty::Easy => {
+                    held.points < prev.points
+                        || (held.points == prev.points && held.used.len() > prev.used.len())
+                }
+                BotDifficulty::Normal | BotDifficulty::Hard => {
+                    held.points > prev.points
+                        || (held.points == prev.points && held.used.len() < prev.used.len())
+                }
+            },
         };
         if replace {
             best = Some((indices, held));
@@ -148,16 +175,23 @@ fn should_steal(room: &Room, player_id: Uuid) -> bool {
     if pending.leftover == 0 {
         return false;
     }
-    if pending.leftover <= 2 && pending.points >= 150 {
+
+    let (left2, pts150, left3, pts300, win_gap, left4) = match room.bot_difficulty {
+        BotDifficulty::Easy => (2, 200, 3, 400, 300, 4),
+        BotDifficulty::Normal => (2, 150, 3, 300, 500, 4),
+        BotDifficulty::Hard => (3, 100, 4, 200, 700, 5),
+    };
+
+    if pending.leftover <= left2 && pending.points >= pts150 {
         return true;
     }
-    if pending.leftover <= 3 && pending.points >= 300 {
+    if pending.leftover <= left3 && pending.points >= pts300 {
         return true;
     }
     if let Some(banker_idx) = room.player_index(pending.player_id) {
         let banker = &room.players[banker_idx];
         let after = banker.score.saturating_add(pending.points);
-        if after >= room.win_score.saturating_sub(500) && pending.leftover <= 4 {
+        if after >= room.win_score.saturating_sub(win_gap) && pending.leftover <= left4 {
             return true;
         }
     }

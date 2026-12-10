@@ -23,6 +23,7 @@ fn sample_view() -> GameView {
         dice_count: 5,
         idle_timeout_secs: Some(60),
         shuffle_player_order: false,
+        bot_difficulty: BotDifficulty::Normal,
         players: Vec::new(),
         current_player_id: None,
         you_are: Uuid::nil(),
@@ -69,6 +70,7 @@ fn update_settings_wire_format() {
             board_threshold: None,
             win_score: None,
             shuffle_player_order: None,
+            bot_difficulty: None,
         }
     ));
     let msg: ClientMessage = serde_json::from_str(
@@ -83,6 +85,20 @@ fn update_settings_wire_format() {
             board_threshold: Some(2000),
             win_score: Some(50_000),
             shuffle_player_order: None,
+            bot_difficulty: None,
+        }
+    ));
+    let msg: ClientMessage = serde_json::from_str(
+        r#"{"type":"update_settings","mode":"bones","idle_timeout_secs":null,"bot_difficulty":"hard"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        msg,
+        ClientMessage::UpdateSettings {
+            mode: GameMode::Bones,
+            idle_timeout_secs: None,
+            bot_difficulty: Some(BotDifficulty::Hard),
+            ..
         }
     ));
 }

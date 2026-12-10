@@ -45,6 +45,25 @@ impl GameMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BotDifficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+}
+
+impl BotDifficulty {
+    pub fn label(self) -> &'static str {
+        match self {
+            BotDifficulty::Easy => "Easy",
+            BotDifficulty::Normal => "Normal",
+            BotDifficulty::Hard => "Hard",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientMessage {
@@ -72,6 +91,9 @@ pub enum ClientMessage {
         /// Omitted by older clients; the server keeps the room value.
         #[serde(default)]
         shuffle_player_order: Option<bool>,
+        /// Omitted by older clients; the server keeps the room value.
+        #[serde(default)]
+        bot_difficulty: Option<BotDifficulty>,
     },
     StartGame,
     Roll {
@@ -138,6 +160,8 @@ pub struct GameView {
     pub idle_timeout_secs: Option<u64>,
     #[serde(default)]
     pub shuffle_player_order: bool,
+    #[serde(default)]
+    pub bot_difficulty: BotDifficulty,
     pub players: Vec<PlayerView>,
     pub current_player_id: Option<Uuid>,
     pub you_are: Uuid,

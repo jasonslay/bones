@@ -1,6 +1,7 @@
 use crate::protocol::{
-    DEFAULT_WIN_SCORE, GameLogEntry, GameLogKind, GameLogPlayer, GameLogPublic, GameMode,
-    GamePhase, GameView, PendingBankView, PlayerView, invite_path, log_path as game_log_path,
+    BotDifficulty, DEFAULT_WIN_SCORE, GameLogEntry, GameLogKind, GameLogPlayer, GameLogPublic,
+    GameMode, GamePhase, GameView, PendingBankView, PlayerView, invite_path,
+    log_path as game_log_path,
 };
 use crate::scoring::{can_keep_die, has_any_score, has_playable_keep, score_dice, score_held};
 use bevy::prelude::*;
@@ -42,6 +43,8 @@ pub struct Room {
     /// Shuffle seating when the host starts the game.
     #[serde(default)]
     pub shuffle_player_order: bool,
+    #[serde(default)]
+    pub bot_difficulty: BotDifficulty,
     #[serde(default)]
     turn_starter_index: usize,
     pub turn_index: usize,
@@ -230,6 +233,7 @@ impl Room {
             win_score: DEFAULT_WIN_SCORE,
             idle_timeout_secs: None,
             shuffle_player_order: false,
+            bot_difficulty: BotDifficulty::Normal,
             turn_starter_index: 0,
             turn_index: 0,
             dice: Vec::new(),
@@ -521,6 +525,7 @@ impl Room {
             dice_count: self.dice_count(),
             idle_timeout_secs: self.idle_timeout_secs,
             shuffle_player_order: self.shuffle_player_order,
+            bot_difficulty: self.bot_difficulty,
             players: self
                 .players
                 .iter()
@@ -648,6 +653,7 @@ impl Room {
         board_threshold: u32,
         win_score: Option<u32>,
         shuffle_player_order: Option<bool>,
+        bot_difficulty: Option<BotDifficulty>,
     ) -> Result<(), String> {
         if self.phase != GamePhase::Lobby {
             return Err("Settings can only be changed in the lobby".into());
@@ -679,6 +685,9 @@ impl Room {
         self.idle_timeout_secs = idle_timeout_secs;
         if let Some(shuffle) = shuffle_player_order {
             self.shuffle_player_order = shuffle;
+        }
+        if let Some(difficulty) = bot_difficulty {
+            self.bot_difficulty = difficulty;
         }
         let idle = match idle_timeout_secs {
             Some(secs) => format!("idle forfeit after {}", format_duration_secs(secs)),
