@@ -895,8 +895,7 @@ function renderRules(g) {
   const boardKey = g.board_threshold == null ? "default" : String(g.board_threshold);
   const winKey = g.win_score == null ? "default" : String(g.win_score);
   const shuffleKey = g.shuffle_player_order ? "1" : "0";
-  const botKey = g.bot_difficulty || "normal";
-  const key = `${mode}:${idleKey}:${boardKey}:${winKey}:${shuffleKey}:${botKey}`;
+  const key = `${mode}:${idleKey}:${boardKey}:${winKey}:${shuffleKey}`;
   if (list.dataset.rulesKey === key) return;
   list.dataset.rulesKey = key;
   list.innerHTML = rulesForGame(g).map((item) => `<li>${item}</li>`).join("");
@@ -955,6 +954,60 @@ function renderLobbySettings(g) {
   lobbySettingsSyncing = false;
 }
 
+const BOT_DIFFICULTIES = [
+  { id: "easy", label: "E", title: "Easy" },
+  { id: "normal", label: "N", title: "Normal" },
+  { id: "hard", label: "H", title: "Hard" },
+];
+
+function normalizeBotDifficulty(value) {
+  return value === "easy" || value === "hard" ? value : "normal";
+}
+
+function botDifficultyBadge(value) {
+  const d = normalizeBotDifficulty(value);
+  if (d === "normal") return "";
+  return ` · ${d === "easy" ? "E" : "H"}`;
+}
+
+function ensureLobbyBotRow(list, botId) {
+  let li = list.querySelector(`[data-bot-id="${botId}"]`);
+  if (li) return li;
+  li = document.createElement("li");
+  li.className = "lobby-bot-row";
+  li.dataset.botId = botId;
+  const name = document.createElement("span");
+  name.className = "lobby-bot-name";
+  li.appendChild(name);
+  const actions = document.createElement("div");
+  actions.className = "lobby-bot-actions";
+  const seg = document.createElement("div");
+  seg.className = "bot-difficulty";
+  seg.setAttribute("role", "group");
+  seg.setAttribute("aria-label", "Difficulty");
+  for (const d of BOT_DIFFICULTIES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "bot-difficulty-btn";
+    btn.dataset.difficulty = d.id;
+    btn.title = d.title;
+    btn.textContent = d.label;
+    btn.setAttribute("aria-label", d.title);
+    seg.appendChild(btn);
+  }
+  actions.appendChild(seg);
+  const rm = document.createElement("button");
+  rm.type = "button";
+  rm.className = "btn tiny ghost lobby-bot-remove";
+  rm.textContent = "×";
+  rm.title = "Remove bot";
+  rm.setAttribute("aria-label", "Remove bot");
+  actions.appendChild(rm);
+  li.appendChild(actions);
+  list.appendChild(li);
+  return li;
+}
+
 function renderLobbyBots(g) {
   const panel = $("lobby-bots");
   const list = $("lobby-bot-list");
@@ -966,41 +1019,31 @@ function renderLobbyBots(g) {
   if (!inLobby) return;
 
   const bots = (g.players || []).filter((p) => p.is_bot);
-  list.replaceChildren(
-    ...bots.map((bot) => {
-      const li = document.createElement("li");
-      li.className = "lobby-bot-row";
-      const name = document.createElement("span");
-      name.className = "lobby-bot-name";
-      name.textContent = bot.name;
-      li.appendChild(name);
-      if (isHost) {
-        const rm = document.createElement("button");
-        rm.type = "button";
-        rm.className = "btn tiny ghost";
-        rm.textContent = "Remove";
-        rm.addEventListener("click", () => {
-          send({ type: "remove_bot", player_id: bot.id });
-        });
-        li.appendChild(rm);
-      }
-      return li;
-    }),
-  );
+  const seen = new Set();
+  for (const bot of bots) {
+    seen.add(bot.id);
+    const li = ensureLobbyBotRow(list, bot.id);
+    li.querySelector(".lobby-bot-name").textContent = bot.name;
+    const diff = normalizeBotDifficulty(bot.bot_difficulty);
+    const group = li.querySelector(".bot-difficulty");
+    const focusInside = group?.contains(document.activeElement);
+    if (!focusInside) {
+      li.querySelectorAll(".bot-difficulty-btn").forEach((btn) => {
+        const on = btn.dataset.difficulty === diff;
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+        btn.disabled = !isHost;
+      });
+    }
+    li.querySelector(".lobby-bot-remove")?.classList.toggle("hidden", !isHost);
+  }
+  list.querySelectorAll("[data-bot-id]").forEach((li) => {
+    if (!seen.has(li.dataset.botId)) li.remove();
+  });
 
   const atCap = (g.players || []).length >= MAX_PLAYERS;
   addBtn.classList.toggle("hidden", !isHost);
   addBtn.disabled = atCap;
   addBtn.title = atCap ? `Table is full (${MAX_PLAYERS} players)` : "";
-
-  const difficulty = $("bot-difficulty");
-  if (difficulty) {
-    difficulty.disabled = !isHost;
-    const value = g.bot_difficulty === "easy" || g.bot_difficulty === "hard" ? g.bot_difficulty : "normal";
-    if (document.activeElement !== difficulty) {
-      difficulty.value = value;
-    }
-  }
 }
 
 let lobbySettingsSyncing = false;
@@ -1099,9 +1142,6 @@ function sendLobbySettings() {
   const board_threshold = currentBoardThreshold();
   const win_score = currentWinScore();
   const shuffle_player_order = !!$("shuffle-player-order")?.checked;
-  const rawBotDifficulty = $("bot-difficulty")?.value;
-  const bot_difficulty =
-    rawBotDifficulty === "easy" || rawBotDifficulty === "hard" ? rawBotDifficulty : "normal";
   const sameIdle =
     (g.idle_timeout_secs == null && idle_timeout_secs == null) ||
     g.idle_timeout_secs === idle_timeout_secs;
@@ -1110,8 +1150,7 @@ function sendLobbySettings() {
     sameIdle &&
     g.board_threshold === board_threshold &&
     winScore(g) === win_score &&
-    !!g.shuffle_player_order === shuffle_player_order &&
-    (g.bot_difficulty || "normal") === bot_difficulty
+    !!g.shuffle_player_order === shuffle_player_order
   ) {
     return;
   }
@@ -1122,7 +1161,6 @@ function sendLobbySettings() {
     board_threshold,
     win_score,
     shuffle_player_order,
-    bot_difficulty,
   });
 }
 
@@ -1162,7 +1200,9 @@ function renderScoreboard(g) {
     const scoreText = Number(p.score).toLocaleString("en-US");
     if (scoreEl.textContent !== scoreText) scoreEl.textContent = scoreText;
     const badges = [
-      p.is_bot ? '<span class="badge bot">bot</span>' : "",
+      p.is_bot
+        ? `<span class="badge bot">bot${botDifficultyBadge(p.bot_difficulty)}</span>`
+        : "",
       p.forfeited ? '<span class="badge forfeit">forfeited</span>' : "",
       !p.is_bot && !p.connected ? '<span class="badge">away</span>' : "",
       g.winner_id === p.id ? '<span class="badge winner">winner</span>' : "",
@@ -1684,7 +1724,27 @@ async function boot() {
   });
   $("idle-timeout")?.addEventListener("change", sendLobbySettings);
   $("shuffle-player-order")?.addEventListener("change", sendLobbySettings);
-  $("bot-difficulty")?.addEventListener("change", sendLobbySettings);
+  $("lobby-bot-list")?.addEventListener("click", (e) => {
+    const g = state.game;
+    if (!g || g.phase !== "lobby" || g.you_are !== g.host_id) return;
+    const li = e.target.closest("[data-bot-id]");
+    if (!li) return;
+    const botId = li.dataset.botId;
+    const diffBtn = e.target.closest(".bot-difficulty-btn");
+    if (diffBtn && !diffBtn.disabled) {
+      const bot_difficulty = diffBtn.dataset.difficulty;
+      const current = g.players?.find((p) => p.id === botId);
+      if (normalizeBotDifficulty(current?.bot_difficulty) === normalizeBotDifficulty(bot_difficulty)) {
+        return;
+      }
+      send({ type: "set_bot_difficulty", player_id: botId, bot_difficulty });
+      return;
+    }
+    const rmBtn = e.target.closest(".lobby-bot-remove");
+    if (rmBtn && !rmBtn.classList.contains("hidden")) {
+      send({ type: "remove_bot", player_id: botId });
+    }
+  });
   const boardThreshold = $("board-threshold");
   if (boardThreshold) {
     boardThreshold.dataset.boardLast = boardThreshold.value;

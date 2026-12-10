@@ -221,6 +221,7 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
                 connected: true,
                 forfeited: false,
                 is_bot: false,
+                bot_difficulty: crate::protocol::BotDifficulty::Normal,
             };
             let Some(code) = insert_new_room(world, channels, player) else {
                 send(
@@ -269,7 +270,6 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
             board_threshold,
             win_score,
             shuffle_player_order,
-            bot_difficulty,
         } => {
             with_room_mut(world, channels, player_id, |room| {
                 if player_id != room.host_id {
@@ -283,7 +283,6 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
                         threshold,
                         win_score,
                         shuffle_player_order,
-                        bot_difficulty,
                     )
                 }
             });
@@ -345,6 +344,14 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
         ClientMessage::RemoveBot { player_id: bot_id } => {
             with_room_mut(world, channels, player_id, |room| {
                 room.remove_bot(player_id, bot_id)
+            });
+        }
+        ClientMessage::SetBotDifficulty {
+            player_id: bot_id,
+            bot_difficulty,
+        } => {
+            with_room_mut(world, channels, player_id, |room| {
+                room.set_bot_difficulty(player_id, bot_id, bot_difficulty)
             });
         }
         ClientMessage::Pong => {}
@@ -508,6 +515,7 @@ fn join_or_reclaim(
                     on_board: false,
                     connected: true,
                     forfeited: false,
+                    bot_difficulty: crate::protocol::BotDifficulty::Normal,
                     is_bot: false,
                 });
                 next.status_message = format!(

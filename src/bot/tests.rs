@@ -13,6 +13,7 @@ fn bot_player(name: &str) -> Player {
         connected: true,
         forfeited: false,
         is_bot: true,
+        bot_difficulty: BotDifficulty::Normal,
     }
 }
 
@@ -40,6 +41,7 @@ fn human(name: &str) -> Player {
         connected: true,
         forfeited: false,
         is_bot: false,
+        bot_difficulty: BotDifficulty::Normal,
     }
 }
 
@@ -260,13 +262,13 @@ fn hard_bot_pushes_with_one_die_left_normal_banks() {
     room.awaiting_keep = true;
     room.bust_showing = false;
 
-    room.bot_difficulty = BotDifficulty::Normal;
+    room.players[1].bot_difficulty = BotDifficulty::Normal;
     assert!(matches!(
         decide(&room, bot_id),
         Some(BotAction::Bank { .. })
     ));
 
-    room.bot_difficulty = BotDifficulty::Hard;
+    room.players[1].bot_difficulty = BotDifficulty::Hard;
     assert!(matches!(
         decide(&room, bot_id),
         Some(BotAction::Roll { .. })
@@ -292,12 +294,12 @@ fn hard_bot_steals_marginal_offer_normal_declines() {
     });
     room.turn_index = 0;
 
-    room.bot_difficulty = BotDifficulty::Normal;
+    room.players[1].bot_difficulty = BotDifficulty::Normal;
     assert!(matches!(
         decide(&room, bot_id),
         Some(BotAction::DeclineSteal)
     ));
 
-    room.bot_difficulty = BotDifficulty::Hard;
+    room.players[1].bot_difficulty = BotDifficulty::Hard;
     assert!(matches!(decide(&room, bot_id), Some(BotAction::Steal)));
 }

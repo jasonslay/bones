@@ -44,8 +44,6 @@ pub struct Room {
     #[serde(default)]
     pub shuffle_player_order: bool,
     #[serde(default)]
-    pub bot_difficulty: BotDifficulty,
-    #[serde(default)]
     turn_starter_index: usize,
     pub turn_index: usize,
     pub dice: Vec<u8>,
@@ -102,6 +100,8 @@ pub struct Player {
     pub forfeited: bool,
     #[serde(default)]
     pub is_bot: bool,
+    #[serde(default)]
+    pub bot_difficulty: BotDifficulty,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -233,7 +233,6 @@ impl Room {
             win_score: DEFAULT_WIN_SCORE,
             idle_timeout_secs: None,
             shuffle_player_order: false,
-            bot_difficulty: BotDifficulty::Normal,
             turn_starter_index: 0,
             turn_index: 0,
             dice: Vec::new(),
@@ -525,7 +524,6 @@ impl Room {
             dice_count: self.dice_count(),
             idle_timeout_secs: self.idle_timeout_secs,
             shuffle_player_order: self.shuffle_player_order,
-            bot_difficulty: self.bot_difficulty,
             players: self
                 .players
                 .iter()
@@ -537,6 +535,7 @@ impl Room {
                     connected: p.connected,
                     forfeited: p.forfeited,
                     is_bot: p.is_bot,
+                    bot_difficulty: p.bot_difficulty,
                 })
                 .collect(),
             current_player_id: self.current_player().map(|p| p.id),
@@ -580,8 +579,33 @@ impl Room {
             connected: true,
             forfeited: false,
             is_bot: true,
+            bot_difficulty: BotDifficulty::Normal,
         });
         self.status_message = format!("Bot {n} joined — {} player(s).", self.players.len());
+        Ok(())
+    }
+
+    pub fn set_bot_difficulty(
+        &mut self,
+        host_id: Uuid,
+        bot_id: Uuid,
+        difficulty: BotDifficulty,
+    ) -> Result<(), String> {
+        if self.phase != GamePhase::Lobby {
+            return Err("Bot difficulty can only be changed in the lobby".into());
+        }
+        if host_id != self.host_id {
+            return Err("Only the host can change bot difficulty".into());
+        }
+        let idx = self
+            .player_index(bot_id)
+            .ok_or_else(|| "Player not found".to_string())?;
+        if !self.players[idx].is_bot {
+            return Err("Only bots have difficulty".into());
+        }
+        let name = self.players[idx].name.clone();
+        self.players[idx].bot_difficulty = difficulty;
+        self.status_message = format!("{name} set to {}.", difficulty.label());
         Ok(())
     }
 
@@ -653,7 +677,6 @@ impl Room {
         board_threshold: u32,
         win_score: Option<u32>,
         shuffle_player_order: Option<bool>,
-        bot_difficulty: Option<BotDifficulty>,
     ) -> Result<(), String> {
         if self.phase != GamePhase::Lobby {
             return Err("Settings can only be changed in the lobby".into());
@@ -685,9 +708,6 @@ impl Room {
         self.idle_timeout_secs = idle_timeout_secs;
         if let Some(shuffle) = shuffle_player_order {
             self.shuffle_player_order = shuffle;
-        }
-        if let Some(difficulty) = bot_difficulty {
-            self.bot_difficulty = difficulty;
         }
         let idle = match idle_timeout_secs {
             Some(secs) => format!("idle forfeit after {}", format_duration_secs(secs)),

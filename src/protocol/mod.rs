@@ -91,9 +91,6 @@ pub enum ClientMessage {
         /// Omitted by older clients; the server keeps the room value.
         #[serde(default)]
         shuffle_player_order: Option<bool>,
-        /// Omitted by older clients; the server keeps the room value.
-        #[serde(default)]
-        bot_difficulty: Option<BotDifficulty>,
     },
     StartGame,
     Roll {
@@ -121,6 +118,10 @@ pub enum ClientMessage {
     AddBot,
     RemoveBot {
         player_id: Uuid,
+    },
+    SetBotDifficulty {
+        player_id: Uuid,
+        bot_difficulty: BotDifficulty,
     },
     Pong,
 }
@@ -160,8 +161,6 @@ pub struct GameView {
     pub idle_timeout_secs: Option<u64>,
     #[serde(default)]
     pub shuffle_player_order: bool,
-    #[serde(default)]
-    pub bot_difficulty: BotDifficulty,
     pub players: Vec<PlayerView>,
     pub current_player_id: Option<Uuid>,
     pub you_are: Uuid,
@@ -235,6 +234,8 @@ pub struct PlayerView {
     pub forfeited: bool,
     #[serde(default)]
     pub is_bot: bool,
+    #[serde(default)]
+    pub bot_difficulty: BotDifficulty,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

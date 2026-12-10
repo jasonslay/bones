@@ -5,6 +5,12 @@ use crate::protocol::{BotDifficulty, DEFAULT_BOT_DELAY_MS, GamePhase};
 use crate::scoring::{score_held, selection_playable};
 use uuid::Uuid;
 
+fn difficulty_for(room: &Room, player_id: Uuid) -> BotDifficulty {
+    room.player_index(player_id)
+        .map(|i| room.players[i].bot_difficulty)
+        .unwrap_or(BotDifficulty::Normal)
+}
+
 pub fn delay_ms() -> u64 {
     std::env::var("BONES_BOT_DELAY_MS")
         .ok()
@@ -27,11 +33,13 @@ pub fn decide(room: &Room, player_id: Uuid) -> Option<BotAction> {
             if room.acting_player_id() != Some(player_id) {
                 return None;
             }
-            Some(if should_steal(room, player_id) {
-                BotAction::Steal
-            } else {
-                BotAction::DeclineSteal
-            })
+            Some(
+                if should_steal(room, player_id, difficulty_for(room, player_id)) {
+                    BotAction::Steal
+                } else {
+                    BotAction::DeclineSteal
+                },
+            )
         }
         GamePhase::Playing => {
             if room.current_player().is_some_and(|p| p.id == player_id) {
@@ -48,7 +56,8 @@ fn decide_playing_turn(room: &Room, player_id: Uuid) -> BotAction {
     let idx = room.player_index(player_id).expect("current bot");
     let me = &room.players[idx];
     if room.awaiting_keep && !room.dice.is_empty() && !room.bust_showing {
-        let Some((indices, held)) = best_keep(room, me.score, me.on_board) else {
+        let difficulty = difficulty_for(room, player_id);
+        let Some((indices, held)) = best_keep(room, me.score, me.on_board, difficulty) else {
             return BotAction::Roll {
                 keep_indices: vec![],
             };
@@ -67,7 +76,7 @@ fn decide_playing_turn(room: &Room, player_id: Uuid) -> BotAction {
                 me.score,
                 turn_total,
                 dice_left,
-                room.bot_difficulty,
+                difficulty,
             )
         {
             return BotAction::Bank { indices };
@@ -114,6 +123,7 @@ fn best_keep(
     room: &Room,
     score: u32,
     on_board: bool,
+    difficulty: BotDifficulty,
 ) -> Option<(Vec<usize>, crate::scoring::HeldScore)> {
     let mode = room.mode;
     let dice = &room.dice;
@@ -143,7 +153,7 @@ fn best_keep(
         }
         let replace = match &best {
             None => true,
-            Some((_, prev)) => match room.bot_difficulty {
+            Some((_, prev)) => match difficulty {
                 BotDifficulty::Easy => {
                     held.points < prev.points
                         || (held.points == prev.points && held.used.len() > prev.used.len())
@@ -161,7 +171,7 @@ fn best_keep(
     best
 }
 
-fn should_steal(room: &Room, player_id: Uuid) -> bool {
+fn should_steal(room: &Room, player_id: Uuid, difficulty: BotDifficulty) -> bool {
     let Some(pending) = &room.pending_bank else {
         return false;
     };
@@ -176,7 +186,7 @@ fn should_steal(room: &Room, player_id: Uuid) -> bool {
         return false;
     }
 
-    let (left2, pts150, left3, pts300, win_gap, left4) = match room.bot_difficulty {
+    let (left2, pts150, left3, pts300, win_gap, left4) = match difficulty {
         BotDifficulty::Easy => (2, 200, 3, 400, 300, 4),
         BotDifficulty::Normal => (2, 150, 3, 300, 500, 4),
         BotDifficulty::Hard => (3, 100, 4, 200, 700, 5),

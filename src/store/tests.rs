@@ -11,6 +11,7 @@ fn player(name: &str) -> Player {
         connected: true,
         forfeited: false,
         is_bot: false,
+        bot_difficulty: Default::default(),
     }
 }
 
