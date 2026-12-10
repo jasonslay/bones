@@ -11,6 +11,8 @@ pub const FARKLE_DICE_COUNT: usize = 6;
 pub const IDLE_TIMEOUT_OPTIONS_SECS: &[u64] = &[30, 60, 120, 300, 600, 900, 1_200, 1_800];
 pub const MAX_PLAYERS: usize = 8;
 pub const DEFAULT_BOT_DELAY_MS: u64 = 900;
+/// Extra pause before the next bot acts after a bust (bust dice still on the table).
+pub const DEFAULT_BOT_BUST_DELAY_MS: u64 = 2_000;
 /// Keepalive interval. Stays well under typical proxy idle timeouts (~100s).
 pub const WS_PING_INTERVAL_MS: u64 = 20_000;
 

@@ -247,6 +247,16 @@ fn repro_ka5jx_four_twos_and_five_off_board() {
 }
 
 #[test]
+fn schedule_delay_longer_while_bust_dice_showing() {
+    let mut room = Room::new("WAIT".into(), human("Host"));
+    room.add_bot().unwrap();
+    assert_eq!(schedule_delay_ms(&room), delay_ms());
+    room.bust_showing = true;
+    assert!(schedule_delay_ms(&room) > delay_ms());
+    assert_eq!(schedule_delay_ms(&room), bust_delay_ms());
+}
+
+#[test]
 fn hard_bot_pushes_with_one_die_left_normal_banks() {
     let mut room = Room::new("PUSH".into(), human("Host"));
     let b = bot_player("Bot 1");

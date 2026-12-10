@@ -1,7 +1,7 @@
 //! Computer players for multiplayer testing.
 
 use crate::game::Room;
-use crate::protocol::{BotDifficulty, DEFAULT_BOT_DELAY_MS, GamePhase};
+use crate::protocol::{BotDifficulty, DEFAULT_BOT_BUST_DELAY_MS, DEFAULT_BOT_DELAY_MS, GamePhase};
 use crate::scoring::{score_held, selection_playable};
 use uuid::Uuid;
 
@@ -17,6 +17,23 @@ pub fn delay_ms() -> u64 {
         .and_then(|v| v.parse().ok())
         .filter(|&ms| ms > 0)
         .unwrap_or(DEFAULT_BOT_DELAY_MS)
+}
+
+pub fn bust_delay_ms() -> u64 {
+    std::env::var("BONES_BOT_BUST_DELAY_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(DEFAULT_BOT_BUST_DELAY_MS)
+}
+
+/// How long to wait before the acting bot plays (longer right after a bust).
+pub fn schedule_delay_ms(room: &Room) -> u64 {
+    if room.bust_showing {
+        bust_delay_ms()
+    } else {
+        delay_ms()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
