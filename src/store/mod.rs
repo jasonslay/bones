@@ -95,7 +95,16 @@ impl StoreRef {
         match self {
             Self::Valkey(store) => store.scan_all(),
             #[cfg(test)]
-            Self::Memory(_) => Ok(Vec::new()),
+            Self::Memory(inner) => memory::memory_scan_all(inner),
+        }
+    }
+
+    pub async fn scan_all_async(&self) -> ValkeyResult<Vec<Room>> {
+        match self {
+            Self::Valkey(store) => store.scan_all_async().await,
+            #[cfg(test)]
+            Self::Memory(inner) => memory::memory_scan_all(inner)
+                .map_err(|e| ValkeyError::from((ErrorKind::Client, "memory store", e))),
         }
     }
 
@@ -356,7 +365,7 @@ impl Store {
         conn.del(Self::seat_key(seat)).await
     }
 
-    async fn scan_all_async(&self) -> ValkeyResult<Vec<Room>> {
+    pub async fn scan_all_async(&self) -> ValkeyResult<Vec<Room>> {
         let mut conn = self.conn.clone();
         let mut cursor: u64 = 0;
         let mut rooms = Vec::new();
