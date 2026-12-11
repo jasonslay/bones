@@ -101,3 +101,10 @@ pub(super) fn memory_del_seat(inner: &Mutex<MemoryStore>, seat: Uuid) -> Result<
     g.seats.remove(&seat);
     Ok(())
 }
+
+pub(super) fn memory_scan_all(inner: &Mutex<MemoryStore>) -> Result<Vec<Room>, String> {
+    let g = inner
+        .lock()
+        .map_err(|_| "memory store lock poisoned".to_string())?;
+    Ok(g.rooms.values().cloned().collect())
+}

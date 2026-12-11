@@ -218,6 +218,32 @@ pub fn room_detail(room: &Room) -> RoomDetail {
     }
 }
 
+/// When Valkey is configured, read the global room set so admin stays consistent across replicas.
+async fn list_rooms(channels: &NetChannels) -> Result<Vec<RoomSummary>, AdminError> {
+    if let Some(store) = &channels.store {
+        let rooms = store
+            .scan_all_async()
+            .await
+            .map_err(|_| AdminError::Internal)?;
+        let mut summaries: Vec<RoomSummary> = rooms.iter().map(room_summary).collect();
+        summaries.sort_by(|a, b| a.code.cmp(&b.code));
+        return Ok(summaries);
+    }
+    channels.admin_queue.list_rooms(channels).await
+}
+
+async fn get_room(channels: &NetChannels, code: &str) -> Result<Option<RoomDetail>, AdminError> {
+    let code = code.to_ascii_uppercase();
+    if let Some(store) = &channels.store {
+        let room = store
+            .room_async(&code)
+            .await
+            .map_err(|_| AdminError::Internal)?;
+        return Ok(room.as_ref().map(room_detail));
+    }
+    channels.admin_queue.get_room(channels, &code).await
+}
+
 pub async fn api_list(
     State(state): State<crate::server::AppState>,
     headers: HeaderMap,
@@ -228,7 +254,7 @@ pub async fn api_list(
     if !config.authorize(&headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state.channels.admin_queue.list_rooms(&state.channels).await {
+    match list_rooms(&state.channels).await {
         Ok(rooms) => Json(rooms).into_response(),
         Err(AdminError::Timeout) => StatusCode::GATEWAY_TIMEOUT.into_response(),
         Err(AdminError::Internal) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -246,12 +272,7 @@ pub async fn api_room(
     if !config.authorize(&headers).await {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match state
-        .channels
-        .admin_queue
-        .get_room(&state.channels, &code)
-        .await
-    {
+    match get_room(&state.channels, &code).await {
         Ok(Some(detail)) => Json(detail).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(AdminError::Timeout) => StatusCode::GATEWAY_TIMEOUT.into_response(),
