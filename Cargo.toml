@@ -36,7 +36,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
-tokio-tungstenite = "0.24"
+tokio-tungstenite = "0.29"
 
 [[bin]]
 name = "bones"
