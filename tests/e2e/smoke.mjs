@@ -6,6 +6,7 @@ import {
   returningUserCreate,
   returningUserInvitePath,
 } from "./returning-user-create.mjs";
+import { reconnectInPlayRoll } from "./reconnect-in-play.mjs";
 
 const baseUrl = process.env.BONES_E2E_URL || "http://127.0.0.1:18080";
 const manageServer = !process.env.BONES_E2E_URL;
@@ -79,6 +80,7 @@ try {
   );
   await returningUserInvitePath(browser, baseUrl);
   await returningUserAfterRejoinError(browser, baseUrl);
+  await reconnectInPlayRoll(browser, baseUrl);
   console.log("e2e smoke ok");
 } finally {
   await browser.close();

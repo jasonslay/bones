@@ -367,10 +367,15 @@ async function joinLastRoom() {
   return true;
 }
 
+/** Background seat reclaim — blocked only while a create handshake is in flight. */
+function blocksSeatReclaim() {
+  return !!state.awaitingGameCreated;
+}
+
 function scheduleReconnect(message) {
   if (state.reconnecting) return;
   if (!lastRoomCode()) return;
-  if (state.pendingTable || state.boundCode || state.game) return;
+  if (blocksSeatReclaim()) return;
   state.reconnecting = true;
   toast(message || "Rejoining your table…");
   const attempt = async (n) => {
@@ -393,9 +398,18 @@ function scheduleReconnect(message) {
 function resumeIfNeeded() {
   const code = lastRoomCode();
   if (!code) return;
-  if (state.pendingTable || state.boundCode || state.game) return;
+  if (blocksSeatReclaim()) return;
   if (!(state.playerName || localStorage.getItem("bones-name") || "").trim()) return;
-  if (socketLooksAlive() && state.boundCode === code && state.game?.code === code) return;
+  if (socketLooksAlive()) {
+    if (state.boundCode === code || state.game?.code === code) return;
+  } else if (state.ws?.readyState === WebSocket.OPEN) {
+    try {
+      state.ws.close();
+    } catch {
+      /* half-open; close handler will reclaim */
+    }
+    return;
+  }
   scheduleReconnect("Rejoining your table…");
 }
 
@@ -450,18 +464,26 @@ function onServer(msg) {
       }
       // fall through with game_created handling
       /* falls through */
-    case "game_created":
+    case "game_created": {
       if (msg.type === "game_created") {
         state.awaitingGameCreated = false;
       }
-      state.boundCode = String(msg.code || "").toUpperCase();
+      const joinedCode = String(msg.code || "").toUpperCase();
+      state.boundCode = joinedCode;
       state.reconnecting = false;
-      state.pendingTable = true;
       applyInvite(msg.code, msg.invite_path);
       rememberRoom(msg.code);
-      openTableShell(msg.code, msg.invite_path);
+      const alreadySeated =
+        state.game && String(state.game.code || "").toUpperCase() === joinedCode;
+      if (alreadySeated) {
+        state.pendingTable = false;
+      } else {
+        state.pendingTable = true;
+        openTableShell(msg.code, msg.invite_path);
+      }
       queueMicrotask(() => requestSync());
       break;
+    }
     case "state": {
       const code = String(msg.code || "").toUpperCase();
       if (!code) break;
@@ -1564,6 +1586,11 @@ function onActionClick(ev) {
   if (!type || ev.currentTarget.disabled) return;
   if (type === "leave_table") {
     leaveTable();
+    return;
+  }
+  if (!socketLooksAlive()) {
+    scheduleReconnect("Connection lost — reclaiming your seat…");
+    toast("Reconnecting…");
     return;
   }
   const indices = [...state.selected].sort((a, b) => a - b);

@@ -280,7 +280,7 @@ type TestWs =
 
 async fn ws_send(ws: &mut TestWs, msg: &ClientMessage) {
     let text = serde_json::to_string(msg).expect("serialize");
-    if ws.send(WsMessage::Text(text.into())).await.is_err() {
+    if ws.send(WsMessage::Text(text)).await.is_err() {
         panic!("ws send");
     }
 }
@@ -395,6 +395,116 @@ async fn ws_create_add_bot_start_and_roll() {
             }
             if msg["type"] == "error" {
                 panic!("roll failed: {msg}");
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for roll state");
+    assert_eq!(after_roll["phase"], "playing");
+}
+
+#[tokio::test]
+async fn ws_reclaim_mid_game_and_roll() {
+    let (addr, _bevy) = start_test_server().await;
+    let url = format!("ws://{addr}/ws");
+    let seat_key = Uuid::new_v4();
+
+    let (mut ws, _) = connect_async(&url).await.expect("connect");
+    let welcome = ws_recv_text(&mut ws).await;
+    assert_eq!(welcome["type"], "welcome");
+
+    ws_send(
+        &mut ws,
+        &ClientMessage::CreateGame {
+            name: "Host".into(),
+            seat_key,
+        },
+    )
+    .await;
+    let created = ws_recv_text(&mut ws).await;
+    assert_eq!(created["type"], "game_created");
+    let code = created["code"].as_str().expect("code").to_string();
+
+    let _lobby = ws_recv_text(&mut ws).await;
+    ws_send(&mut ws, &ClientMessage::AddBot).await;
+    let _with_bot = ws_recv_text(&mut ws).await;
+    ws_send(&mut ws, &ClientMessage::StartGame).await;
+
+    let _playing = loop {
+        let msg = ws_recv_text(&mut ws).await;
+        if msg["type"] == "state" && msg["phase"] == "playing" {
+            break msg;
+        }
+        assert_ne!(msg["type"], "error", "unexpected error: {msg}");
+    };
+    drop(ws);
+
+    let (mut ws2, _) = connect_async(&url).await.expect("reconnect");
+    let welcome2 = ws_recv_text(&mut ws2).await;
+    assert_eq!(welcome2["type"], "welcome");
+    let reclaimed_id: Uuid = welcome2["player_id"]
+        .as_str()
+        .expect("player_id")
+        .parse()
+        .expect("uuid");
+
+    ws_send(
+        &mut ws2,
+        &ClientMessage::JoinGame {
+            code: code.clone(),
+            name: "Host".into(),
+            seat_key,
+        },
+    )
+    .await;
+
+    let mut view = loop {
+        let msg = ws_recv_text(&mut ws2).await;
+        if msg["type"] == "state" && msg["phase"] == "playing" {
+            break msg;
+        }
+        if msg["type"] == "error" {
+            panic!("rejoin failed: {msg}");
+        }
+    };
+    assert_eq!(
+        view["you_are"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok()),
+        Some(reclaimed_id),
+        "reclaim must bind the new socket to the reclaimed seat"
+    );
+
+    for _ in 0..60 {
+        if view["current_player_id"]
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+            == Some(reclaimed_id)
+        {
+            break;
+        }
+        view = ws_recv_text(&mut ws2).await;
+        assert_eq!(view["type"], "state");
+    }
+
+    ws_send(
+        &mut ws2,
+        &ClientMessage::Roll {
+            indices: Vec::new(),
+        },
+    )
+    .await;
+
+    let after_roll = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let msg = ws_recv_text(&mut ws2).await;
+            if msg["type"] == "state"
+                && (msg["dice"].as_array().is_some_and(|d| !d.is_empty()) || msg["bust"] == true)
+            {
+                return msg;
+            }
+            if msg["type"] == "error" {
+                panic!("roll after reclaim failed: {msg}");
             }
         }
     })
