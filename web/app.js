@@ -323,8 +323,13 @@ function connect() {
         return;
       }
       if (state.ws !== ws || connectEpoch !== epoch) return;
-      if (lastRoomCode()) scheduleReconnect("Connection lost — reclaiming your seat…");
-      else toast("Disconnected — refresh to rejoin");
+      if (lastRoomCode() || state.boundCode || state.game?.code) {
+        if (!state.awaitingGameCreated) {
+          scheduleReconnect("Connection lost — reclaiming your seat…");
+        }
+      } else {
+        toast("Disconnected — refresh to rejoin");
+      }
     });
   }).finally(() => {
     if (connectingEpoch === epoch) {
@@ -352,7 +357,7 @@ function startHeartbeat(ws) {
 }
 
 async function joinLastRoom() {
-  const code = lastRoomCode();
+  const code = (state.boundCode || state.game?.code || lastRoomCode() || "").trim().toUpperCase();
   if (!code) return false;
   const name = (state.playerName || localStorage.getItem("bones-name") || "").trim();
   if (!name) return false;
@@ -369,8 +374,9 @@ async function joinLastRoom() {
 
 function scheduleReconnect(message) {
   if (state.reconnecting) return;
-  if (!lastRoomCode()) return;
-  if (state.pendingTable || state.boundCode || state.game) return;
+  if (state.awaitingGameCreated) return;
+  const code = state.boundCode || state.game?.code || lastRoomCode();
+  if (!code) return;
   state.reconnecting = true;
   toast(message || "Rejoining your table…");
   const attempt = async (n) => {
@@ -391,17 +397,25 @@ function scheduleReconnect(message) {
 }
 
 function resumeIfNeeded() {
-  const code = lastRoomCode();
+  if (state.awaitingGameCreated) return;
+  const code = (state.boundCode || state.game?.code || lastRoomCode() || "").trim().toUpperCase();
   if (!code) return;
-  if (state.pendingTable || state.boundCode || state.game) return;
   if (!(state.playerName || localStorage.getItem("bones-name") || "").trim()) return;
-  if (socketLooksAlive() && state.boundCode === code && state.game?.code === code) return;
+  if (socketLooksAlive()) {
+    const bound = (state.boundCode || state.game?.code || "").trim().toUpperCase();
+    if (!bound || bound === code) return;
+  }
   scheduleReconnect("Rejoining your table…");
 }
 
 function send(msg) {
   if (state.ws?.readyState === WebSocket.OPEN) {
     state.ws.send(JSON.stringify(msg));
+    return;
+  }
+  const atTable = Boolean(state.boundCode || state.game?.code || lastRoomCode());
+  if (atTable && !state.awaitingGameCreated && msg.type !== "join_game") {
+    scheduleReconnect("Connection lost — reclaiming your seat…");
   }
 }
 
@@ -413,8 +427,12 @@ function requireSend(msg) {
 }
 
 function requestSync() {
-  if (!state.boundCode) return;
-  if (state.ws?.readyState !== WebSocket.OPEN) return;
+  const code = state.boundCode || state.game?.code;
+  if (!code) return;
+  if (!socketLooksAlive()) {
+    scheduleReconnect();
+    return;
+  }
   send({ type: "sync" });
 }
 
@@ -1559,11 +1577,15 @@ function actionSpecs(g) {
   return specs;
 }
 
-function onActionClick(ev) {
+async function onActionClick(ev) {
   const type = ev.currentTarget.dataset.type;
   if (!type || ev.currentTarget.disabled) return;
   if (type === "leave_table") {
     leaveTable();
+    return;
+  }
+  if (!socketLooksAlive() && (state.boundCode || state.game?.code || lastRoomCode())) {
+    scheduleReconnect("Connection lost — reclaiming your seat…");
     return;
   }
   const indices = [...state.selected].sort((a, b) => a - b);
