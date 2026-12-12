@@ -1,3 +1,5 @@
+mod roll_log;
+
 use crate::protocol::{
     BotDifficulty, DEFAULT_WIN_SCORE, GameLogEntry, GameLogKind, GameLogPlayer, GameLogPublic,
     GameMode, GamePhase, GameView, PendingBankView, PlayerView, invite_path,
@@ -285,6 +287,23 @@ impl Room {
         self.player_index(player_id)
             .map(|i| self.players[i].name.clone())
             .unwrap_or_else(|| "Player".into())
+    }
+
+    fn log_server_dice_roll(
+        &self,
+        player_id: Uuid,
+        roll_kind: roll_log::RollKind,
+        dice: &[u8],
+        full_hand: bool,
+    ) {
+        let (is_bot, seat) = self
+            .player_index(player_id)
+            .map(|i| (self.players[i].is_bot, Some(i)))
+            .unwrap_or((false, None));
+        roll_log::DiceRollLogEvent::build(
+            &self.code, self.mode, roll_kind, player_id, seat, is_bot, dice, full_hand,
+        )
+        .emit();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -819,8 +838,10 @@ impl Room {
             .unwrap_or_default();
         let discarded = self.dice.clone();
         self.mulligan_used = true;
-        self.dice = roll_n(self.dice_count());
+        let full = self.dice_count();
+        self.dice = roll_n(full);
         let rerolled = self.dice.clone();
+        self.log_server_dice_roll(player_id, roll_log::RollKind::Mulligan, &rerolled, true);
         self.record_log(
             GameLogKind::Mulligan,
             player_id,
@@ -922,6 +943,8 @@ impl Room {
         self.mulligan_discarded = None;
         self.dice = roll_n(count);
         let rolled = self.dice.clone();
+        let full_hand = count == self.dice_count();
+        self.log_server_dice_roll(player_id, roll_log::RollKind::Roll, &rolled, full_hand);
         self.record_log(GameLogKind::Roll, player_id, &rolled, &[], None, None, "");
         self.selected.clear();
         self.awaiting_keep = true;
@@ -1379,6 +1402,8 @@ impl Room {
         // returns the pending points to the banker.
         self.dice = roll_n(pending.leftover);
         let rolled = self.dice.clone();
+        let full_hand = pending.leftover == self.dice_count();
+        self.log_server_dice_roll(player_id, roll_log::RollKind::Steal, &rolled, full_hand);
         self.record_log(
             GameLogKind::Roll,
             player_id,
