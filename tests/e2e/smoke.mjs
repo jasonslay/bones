@@ -6,6 +6,9 @@ import {
   returningUserCreate,
   returningUserInvitePath,
 } from "./returning-user-create.mjs";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 
 const baseUrl = process.env.BONES_E2E_URL || "http://127.0.0.1:18080";
 const manageServer = !process.env.BONES_E2E_URL;
@@ -79,11 +82,18 @@ try {
   );
   await returningUserInvitePath(browser, baseUrl);
   await returningUserAfterRejoinError(browser, baseUrl);
-  console.log("e2e smoke ok");
 } finally {
   await browser.close();
-  if (serverProc) {
-    serverProc.kill("SIGTERM");
-    await new Promise((resolve) => serverProc.on("exit", resolve));
-  }
 }
+
+execFileSync(
+  process.execPath,
+  [join(dirname(fileURLToPath(import.meta.url)), "reconnect-in-game.mjs")],
+  { env: { ...process.env, BONES_E2E_URL: baseUrl }, stdio: "inherit" },
+);
+
+if (serverProc) {
+  serverProc.kill("SIGTERM");
+  await new Promise((resolve) => serverProc.on("exit", resolve));
+}
+console.log("e2e smoke ok");

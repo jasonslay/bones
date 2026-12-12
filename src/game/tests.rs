@@ -862,6 +862,26 @@ fn mulligan_second_blank_busts() {
     assert!(room.status_message.contains("Mulligan"));
     assert!(room.status_message.contains("busted"));
     assert_eq!(room.current_player().unwrap().id, b);
+    let view = room.view_for(b);
+    assert!(
+        view.you_can_act,
+        "next player must be able to roll after bust"
+    );
+    assert!(!view.awaiting_keep);
+    assert!(view.bust);
+}
+
+#[test]
+fn reclaimed_seat_uses_new_connection_id_for_you_can_act() {
+    let mut room = room_with_two();
+    let seat = room.players[0].seat_key;
+    let old_id = room.players[0].id;
+    let new_id = Uuid::new_v4();
+    room.reclaim_seat(seat, new_id, "Host".into()).unwrap();
+    assert!(!room.view_for(old_id).you_can_act);
+    if room.current_player().is_some_and(|p| p.id == new_id) {
+        assert!(room.view_for(new_id).you_can_act);
+    }
 }
 
 #[test]
