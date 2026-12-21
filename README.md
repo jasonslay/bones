@@ -53,6 +53,7 @@ cargo test
 cargo clippy -- -D warnings
 cargo fmt --all -- --check
 node scripts/check-scoring-fixtures.mjs
+node --test tests/turn-controls.test.mjs
 ```
 
 **Tests:** Unit tests live next to the code as `src/<module>/tests.rs` (e.g. `src/game/tests.rs`). Integration tests are under `tests/` (fixture JSON parity is `tests/scoring_fixtures.rs`).
@@ -66,6 +67,12 @@ export VALKEY_URL=valkey://127.0.0.1:6379/
 cargo test create_update_and_conflict -- --include-ignored
 ```
 
+## Table recovery and updates
+
+- Reopening a table in the same browser reclaims the saved seat. A disconnected host has 60 seconds to reconnect before another connected, non-forfeited human takes over. Leaving or forfeiting transfers hosting immediately if another eligible human is present. This does not change the idle-forfeit setting.
+- Rooms expire after an hour without changes. In Valkey mode, writes use the table identity and version to check for conflicts before broadcasting. Replicas follow published changes and recheck locally occupied rooms every 20 seconds to recover missed updates.
+- WebSocket clients receive a full `state` on entry. Sending `{"type":"sync","version":N}` opts into incremental play logs: a matching version needs no reply, otherwise the server sends a snapshot. If `log_after` is present on a subsequent state, append `event_log` to the matching sequence and retain the last 120 entries. If the version or sequence skips, request a full snapshot with `{"type":"sync"}`. Clients that never send a version continue receiving complete logs.
+
 ## Stack
 
 - Rust 2024 (toolchain in `rust-toolchain.toml`), **Bevy 0.20** (headless rooms/turns)
@@ -78,6 +85,7 @@ cargo test create_update_and_conflict -- --include-ignored
 - 1s = 100, 5s = 50; 3 of a kind = face × 100 (three 1s = 1000); 4 of a kind = 2× three-of-a-kind; Farkle 5 of a kind = 3×.
 - A full set wins instantly: Bones five of a kind, Farkle six of a kind.
 - Farkle extras: three pairs = 1500, straight 1–6 = 1500, two triplets = 2500.
-- Host sets the game limit (default **10,000**, at least 2× the on-the-board minimum). First to that score **exactly** wins.
+- Host sets the game limit (default **10,000**, a positive multiple of 50 and at least 2× the on-the-board minimum). Banking **exactly** that score wins, including on the first bank. If all scoring choices would overshoot, the roll busts.
+- Roll shows how many dice you'll throw, and Bank previews the turn total. If you're short of the opening minimum, Bank stays disabled and shows how many more points you need. Turn on **Game settings → Show bust odds** for the chance of busting on the next roll or steal, including the exact-score limit and any opening mulligan. This preference is saved on your device.
 - **Mulligan:** If you are not yet on the board and your turn’s opening roll scores nothing, the server automatically re-rolls that hand once. A second blank busts. Players already on the board never get a mulligan, and it does not apply to mid-turn remaining-dice rolls or hot-dice full re-rolls.
 - Once on the board, you may always steal leftover dice from the player before you — even if that would go over the limit. An overshooting steal still rolls: a scoring die busts you and burns the bank (so you can block a win); a bust returns the points to the previous player.
