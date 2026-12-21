@@ -500,6 +500,41 @@ fn host_forfeit_transfers_host() {
 }
 
 #[test]
+fn host_forfeit_skips_bots_disconnected_and_forfeited_seats() {
+    let mut room = Room::new("NEXT".into(), player("Host"));
+    room.add_bot().unwrap();
+    room.players.push(player("Offline"));
+    room.players.push(player("Out"));
+    room.players.push(player("Guest"));
+    start_for_tests(&mut room);
+    room.players[2].connected = false;
+    room.forfeit(room.players[3].id, ForfeitCause::Manual)
+        .unwrap();
+    room.forfeit(room.host_id, ForfeitCause::Timeout).unwrap();
+    assert_eq!(room.host_id, room.players[4].id);
+    assert_eq!(
+        room.turn_index, 1,
+        "host selection must not change turn order"
+    );
+}
+
+#[test]
+fn late_reconnect_does_not_retake_host_after_grace_handoff() {
+    let mut room = room_with_three();
+    let seat = room.players[0].seat_key;
+    let guest = room.players[1].id;
+    room.players[0].connected = false;
+    assert!(room.ensure_human_host());
+    assert_eq!(room.host_id, guest);
+    let new_id = Uuid::new_v4();
+    room.reclaim_seat(seat, new_id, "A".into()).unwrap();
+    assert!(!room.ensure_human_host());
+    assert_eq!(room.host_id, guest);
+    assert_eq!(room.acting_player_id(), Some(new_id));
+    assert!(!room.players[0].forfeited);
+}
+
+#[test]
 fn timeout_forfeits_acting_player() {
     let mut room = room_with_two();
     room.idle_timeout_secs = Some(60);
@@ -877,6 +912,44 @@ fn vacate_lobby_removes_player_and_transfers_host() {
     assert_eq!(room.players.len(), 1);
     assert_eq!(room.host_id, guest_id);
     assert!(room.status_message.contains("left"));
+}
+
+#[test]
+fn lobby_host_passes_to_human_seated_after_bot() {
+    let mut room = Room::new("LOBBY".into(), player("Host"));
+    room.add_bot().unwrap();
+    room.players.push(player("Guest"));
+    let guest = room.players[2].id;
+    room.vacate_seat(room.players[0].seat_key).unwrap();
+    assert_eq!(room.host_id, guest);
+    assert!(room.view_for(guest).you_can_act);
+}
+
+#[test]
+fn human_joining_bot_only_lobby_can_host() {
+    let mut room = Room::new("LOBBY".into(), player("Host"));
+    room.add_bot().unwrap();
+    room.vacate_seat(room.players[0].seat_key).unwrap();
+    assert!(!room.ensure_human_host());
+    room.players.push(player("Guest"));
+    assert!(room.ensure_human_host());
+    assert_eq!(room.host_id, room.players[1].id);
+    assert!(!room.ensure_human_host());
+}
+
+#[test]
+fn finished_host_leaving_preserves_winner_and_transfers_rematch() {
+    let mut room = room_with_two();
+    let guest = room.players[1].id;
+    room.players[0].score = 2_000;
+    room.players[0].on_board = true;
+    room.end_game(room.host_id).unwrap();
+    room.vacate_seat(room.players[0].seat_key).unwrap();
+    assert_eq!(room.winner_id, Some(room.players[0].id));
+    assert_eq!(room.host_id, guest);
+    assert!(room.view_for(guest).you_can_act);
+    room.rematch(guest).unwrap();
+    assert_eq!(room.phase, GamePhase::Lobby);
 }
 
 #[test]

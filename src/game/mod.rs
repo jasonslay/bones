@@ -489,15 +489,45 @@ impl Room {
         }
     }
 
+    /// Keep an eligible host, otherwise promote the first connected human in
+    /// seat order. For transient disconnects, call only after reconnect grace.
+    pub fn ensure_human_host(&mut self) -> bool {
+        let Some(next) = self
+            .players
+            .iter()
+            .filter(|p| p.connected && !p.forfeited && !p.is_bot)
+            .min_by_key(|p| p.id != self.host_id)
+        else {
+            return false;
+        };
+        if next.id == self.host_id {
+            return false;
+        }
+        self.host_id = next.id;
+        true
+    }
+
+    fn replace_departed_host(&mut self, departed: Uuid) {
+        // Only explicit departures bypass grace. If nobody can take control
+        // yet, keep a remaining seat as a placeholder until a human joins.
+        if self.host_id == departed
+            && !self.ensure_human_host()
+            && let Some(next) = self
+                .players
+                .iter()
+                .find(|p| p.id != departed && !p.forfeited)
+        {
+            self.host_id = next.id;
+        }
+    }
+
     /// Drop this seat from a lobby, or unbind the live connection from a started game.
     /// Returns the connection id that was sitting in the seat.
     pub fn vacate_seat(&mut self, seat_key: Uuid) -> Option<(Uuid, bool)> {
         let idx = self.seat_index(seat_key)?;
         if self.phase == GamePhase::Lobby {
             let removed = self.players.remove(idx);
-            if !self.players.is_empty() && self.host_id == removed.id {
-                self.host_id = self.players[0].id;
-            }
+            self.replace_departed_host(removed.id);
             if !self.players.is_empty() {
                 self.status_message =
                     format!("{} left — {} player(s).", removed.name, self.players.len());
@@ -522,6 +552,7 @@ impl Room {
         self.players[idx].id = ghost;
         self.players[idx].connected = false;
         self.retarget_player_id(old_id, ghost);
+        self.replace_departed_host(ghost);
         Some(old_id)
     }
 
@@ -1525,12 +1556,7 @@ impl Room {
         let in_steal = self.phase == GamePhase::StealWindow;
         let name = self.players[idx].name.clone();
         self.players[idx].forfeited = true;
-
-        if self.host_id == player_id
-            && let Some(next) = self.players.iter().find(|p| !p.forfeited)
-        {
-            self.host_id = next.id;
-        }
+        self.replace_departed_host(player_id);
 
         let note = match cause {
             ForfeitCause::Manual => "manual",
