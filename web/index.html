@@ -129,6 +129,10 @@
         <details id="game-settings" class="game-settings hidden">
           <summary>Game settings</summary>
           <div class="game-settings-panel">
+            <label class="odds-setting">
+              <input id="show-bust-odds" type="checkbox" />
+              <span>Show bust odds <small>On this device only</small></span>
+            </label>
             <button type="button" id="settings-end-game" class="btn danger hidden">End game</button>
             <button type="button" id="settings-forfeit" class="btn ghost hidden">Forfeit</button>
           </div>
@@ -166,6 +170,10 @@
     </form>
   </dialog>
   <div id="toast" class="toast hidden" role="status"></div>
+  <!-- The server versions module URLs in this page, not inside app.js. -->
+  <script type="importmap">
+    { "imports": { "/scoring.js": "/scoring.js?v=0" } }
+  </script>
   <script type="module">
     import { renderSVG } from "/qr.js?v=0";
     window.renderInviteQrSvg = renderSVG;

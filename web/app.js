@@ -1,9 +1,9 @@
 import {
+  bustOdds,
   canKeepDie,
   ofAKindWinLabel,
-  scoreHeld,
-  selectionPlayable as heldPlayableUnderCap,
-} from "/scoring.js?v=0";
+  turnPreview,
+} from "/scoring.js";
 
 const PIP_XY = {
   1: [[50, 50]],
@@ -1230,18 +1230,6 @@ function currentPlayer(g) {
   return g.players?.find((p) => p.id === g.you_are) || null;
 }
 
-/** Check the acting player's cap, including when watching someone else's roll. */
-function selectionPlayable(g, held) {
-  const player = actingPlayer(g);
-  return heldPlayableUnderCap(
-    held,
-    player?.score ?? 0,
-    g.turn_points,
-    !!player?.on_board,
-    winScore(g),
-  );
-}
-
 function updateTurnScore(g) {
   const tp = $("turn-points");
   if (g.phase !== "playing" && g.phase !== "steal_window") {
@@ -1250,16 +1238,16 @@ function updateTurnScore(g) {
   }
   tp.classList.remove("hidden");
   let shown = g.turn_points;
-  if (g.awaiting_keep && !g.bust) {
-    const mode = gameMode(g);
-    const held = scoreHeld(mode, g.dice || [], [...state.selected]);
-    if (held?.autoWin) {
-      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · ${ofAKindWinLabel(mode)} wins`;
+  const player = actingPlayer(g);
+  if (player && g.awaiting_keep && !g.bust) {
+    const preview = turnPreview(g, player, [...selectedSet(g)]);
+    if (preview.autoWin) {
+      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · ${ofAKindWinLabel(gameMode(g))} wins`;
       return;
     }
-    shown += held?.points ?? 0;
-    if (held && held.points > 0 && !selectionPlayable(g, held)) {
-      tp.innerHTML = `Turn: <strong>${formatScore(shown)}</strong> · over ${formatScore(winScore(g))} — unselect`;
+    shown = preview.points;
+    if (preview.overLimit) {
+      tp.innerHTML = `Turn: <strong>${formatScore(shown)}</strong> · over ${formatScore(winScore(g))}${g.you_can_act ? " — unselect" : ""}`;
       return;
     }
   }
@@ -1299,6 +1287,7 @@ function syncDieAppearance(g) {
   [...root.children].forEach((btn, i) => {
     const keepable = canKeepDie(mode, g.dice, i);
     btn.classList.toggle("selected", selected.has(i) && keepable);
+    btn.setAttribute("aria-pressed", String(selected.has(i) && keepable));
     btn.classList.toggle("bust", !!g.bust);
     btn.classList.toggle("dead", !!g.bust || (!keepable && !selected.has(i)));
     btn.disabled = !selectable || (!keepable && !selected.has(i));
@@ -1411,6 +1400,8 @@ function renderActions(g) {
       if (spec.kind === "button") {
         el.type = "button";
         el.addEventListener("click", onActionClick);
+      } else {
+        el.setAttribute("aria-live", "polite");
       }
     }
     if (spec.kind === "note") {
@@ -1472,16 +1463,24 @@ function actionSpecs(g) {
     return specs;
   }
 
-  const me = g.players.find((p) => p.id === g.you_are);
+  const me = currentPlayer(g);
   if (me?.forfeited) {
     note("forfeit", "You forfeited — watching.");
     btn("leave", "Leave table", "leave_table", { className: "ghost" });
     return specs;
   }
 
+  const showOdds = (count, points, mulligan = false) => {
+    if (!$("show-bust-odds").checked) return;
+    const room = winScore(g) - me.score - points;
+    const chance = bustOdds(gameMode(g), count, room, mulligan);
+    if (chance == null) return;
+    const percent = Number((chance * 100).toFixed(2));
+    note("bust-odds", `Bust odds: ${percent}%${mulligan ? " (with mulligan)" : ""}`);
+  };
+
   if (g.phase === "steal_window") {
     if (g.steal_available) {
-      const me = currentPlayer(g);
       const pending = Number(g.pending_bank?.points) || 0;
       const limit = winScore(g);
       const wouldBust =
@@ -1494,19 +1493,27 @@ function actionSpecs(g) {
       }
       btn("steal", wouldBust ? "Steal & bust" : "Steal!", "steal");
       btn("decline", "Let them keep it", "decline_steal", { className: "ghost" });
+      showOdds(g.pending_bank?.leftover, pending);
     } else {
       note("wait-steal", "Waiting on the next player…");
     }
   } else if (!g.you_can_act) {
     note("wait-turn", "Waiting for your turn…");
-  } else if (g.awaiting_keep) {
-    const mode = gameMode(g);
-    const held = scoreHeld(mode, g.dice || [], [...state.selected]);
-    const canScore = held && selectionPlayable(g, held);
-    btn("roll", "Roll", "roll", { disabled: !canScore });
-    btn("bank", "Bank", "bank", { className: "ghost", disabled: !canScore });
   } else {
-    btn("roll", "Roll", "roll");
+    const preview = turnPreview(g, me, [...state.selected]);
+    const { count, points, shortfall, canRoll, canBank } = preview;
+    if (preview.autoWin) {
+      btn("bank", "Claim win", "bank");
+      return specs;
+    }
+    btn("roll", `Roll ${count} ${count === 1 ? "die" : "dice"}`, "roll", { disabled: !canRoll });
+    if (g.awaiting_keep || points > 0) {
+      btn("bank", `Bank ${formatScore(points)}`, "bank", { className: "ghost", disabled: !canBank });
+      if (shortfall > 0) {
+        note("bank-shortfall", `Need ${formatScore(shortfall)} more to get on the board.`);
+      }
+    }
+    if (canRoll) showOdds(count, points, preview.mulligan);
   }
   return specs;
 }
@@ -1662,6 +1669,13 @@ async function boot() {
     if (e.target === e.currentTarget) e.currentTarget.close();
   });
   $("report-form")?.addEventListener("submit", submitBugReport);
+
+  const oddsToggle = $("show-bust-odds");
+  oddsToggle.checked = localStorage.getItem("bones-bust-odds") === "1";
+  oddsToggle.addEventListener("change", () => {
+    localStorage.setItem("bones-bust-odds", oddsToggle.checked ? "1" : "0");
+    if (state.game) renderActions(state.game);
+  });
 
   $("settings-end-game")?.addEventListener("click", () => {
     if (!window.confirm("End the game now? Highest score on the board wins.")) return;

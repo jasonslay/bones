@@ -383,6 +383,29 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   width: 100%;
 }
 
+.odds-setting {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+  color: var(--ivory);
+}
+
+.odds-setting input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--gold);
+}
+
+.odds-setting small {
+  display: block;
+  color: var(--ivory-dim);
+  font-size: 0.85rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 .invite-bar {
   display: grid;
   gap: 1rem;
@@ -977,6 +1000,23 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   justify-content: center;
   gap: 0.75rem;
 }
+
+.actions [data-type="roll"],
+.actions [data-type="bank"] {
+  flex: 1 1 7rem;
+  max-width: 11rem;
+  padding-inline: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.actions p {
+  flex-basis: 100%;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.actions [data-key="bank-shortfall"] { color: #ffdb91; }
+.actions [data-key="bust-odds"] { font-variant-numeric: tabular-nums; }
 
 .game-log {
   margin-top: 1.75rem;
