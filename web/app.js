@@ -42,6 +42,7 @@ const state = {
   game: null,
   boundCode: null,
   selected: new Set(),
+  turnPending: false,
   reconnecting: false,
   /** True after Create/Join until we render table state (avoids dropping early `state`). */
   pendingTable: false,
@@ -218,6 +219,7 @@ function finishEntry() {
 function dropSocket() {
   clearTimeout(reconnectTimer);
   clearInterval(heartbeatTimer);
+  state.turnPending = false;
   finishEntry();
   const ws = state.ws;
   state.ws = null;
@@ -350,6 +352,10 @@ function onServer(msg) {
       requestSync();
       break;
     case "error":
+      if (state.turnPending) {
+        state.turnPending = false;
+        if (state.game) renderGame();
+      }
       if (pendingEntry && !state.reconnecting) {
         // Keep a rejected manual code editable, but never auto-rejoin it.
         goHome(msg.message, pendingEntry.code);
@@ -392,7 +398,7 @@ function onServer(msg) {
         }
       }
       const previous = state.game;
-      const sameSeat = previous?.log_path === msg.log_path && previous?.you_are === msg.you_are;
+      const sameSeat = previous && previous.log_path === msg.log_path && previous.you_are === msg.you_are;
       if (sameSeat && msg.version < previous.version) break;
       if (msg.log_after != null) {
         const last = previous?.event_log?.at(-1)?.seq ?? 0;
@@ -410,8 +416,12 @@ function onServer(msg) {
         const kept = (msg.selected || []).filter((i) =>
           canKeepDie(syncMode, msg.dice || [], i),
         );
-        const facesChanged = !sameSeat || state._facesKey !== facesKey ||
+        // A selection echo isn't a roll acknowledgement. Conversely, a new
+        // roll can produce exactly the same faces (especially with hot dice).
+        const turnChanged = !sameSeat ||
           previous.event_log?.at(-1)?.seq !== msg.event_log?.at(-1)?.seq;
+        if (turnChanged) state.turnPending = false;
+        const facesChanged = turnChanged || state._facesKey !== facesKey;
         state._facesKey = facesKey;
         if (facesChanged || !isPickingKeep(msg)) {
           state.selected = new Set(kept);
@@ -1290,7 +1300,7 @@ function syncDieAppearance(g) {
     btn.setAttribute("aria-pressed", String(selected.has(i) && keepable));
     btn.classList.toggle("bust", !!g.bust);
     btn.classList.toggle("dead", !!g.bust || (!keepable && !selected.has(i)));
-    btn.disabled = !selectable || (!keepable && !selected.has(i));
+    btn.disabled = state.turnPending || !selectable || (!keepable && !selected.has(i));
   });
 }
 
@@ -1410,7 +1420,7 @@ function renderActions(g) {
       el.dataset.type = spec.type;
       el.className = "btn " + spec.className;
       if (el.textContent !== spec.label) el.textContent = spec.label;
-      el.disabled = spec.disabled;
+      el.disabled = spec.disabled || state.turnPending;
     }
     if (root.children[i] !== el) {
       root.insertBefore(el, root.children[i] || null);
@@ -1518,7 +1528,7 @@ function actionSpecs(g) {
   return specs;
 }
 
-async function onActionClick(ev) {
+function onActionClick(ev) {
   const type = ev.currentTarget.dataset.type;
   if (!type || ev.currentTarget.disabled) return;
   if (type === "leave_table") {
@@ -1532,9 +1542,10 @@ async function onActionClick(ev) {
   }
   const indices = [...state.selected].sort((a, b) => a - b);
   if (type === "roll" || type === "bank") {
+    state.turnPending = true;
+    renderActions(state.game);
+    syncDieAppearance(state.game);
     send({ type, indices });
-  } else if (type === "keep") {
-    send({ type: "keep", indices });
   } else {
     send({ type });
   }

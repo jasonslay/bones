@@ -2,6 +2,7 @@ import { chromium, devices } from "playwright-core";
 import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { invalidManualJoinThenRetry, rejoinRecovery } from "./join-recovery.mjs";
+import { tableUpdates } from "./table-updates.mjs";
 import {
   assertCreateSurfacesFailure,
   returningUserAfterRejoinError,
@@ -87,6 +88,7 @@ try {
   await assertCreateSurfacesFailure(browser, baseUrl);
   await invalidManualJoinThenRetry(browser, baseUrl);
   await rejoinRecovery(browser, baseUrl);
+  await tableUpdates(browser, baseUrl);
 } finally {
   await browser.close();
 }
