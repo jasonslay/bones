@@ -80,6 +80,41 @@ pub fn run() {
             }
             Err(err) => tracing::warn!("valkey hydrate failed: {err}"),
         }
+        // Pub/sub is the fast path. Repair missed messages after a subscriber
+        // outage without blocking the game loop on every room every tick.
+        let repair = channels.clone();
+        let mut shutdown = channels.shutdown.subscribe();
+        rt.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown.changed() => break,
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(20)) => {}
+                }
+                let codes: std::collections::HashSet<_> = repair
+                    .player_rooms
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .values()
+                    .cloned()
+                    .collect();
+                for code in codes {
+                    let event = match store.room_async(&code).await {
+                        Ok(Some(room)) => StoreEvent::Upsert {
+                            room: Box::new(room),
+                        },
+                        Ok(None) => StoreEvent::Delete { code },
+                        Err(err) => {
+                            tracing::warn!("valkey reconciliation: {err}");
+                            break;
+                        }
+                    };
+                    if let Ok(mut q) = repair.remote_events.lock() {
+                        q.push(event);
+                    }
+                    repair.notify_bevy();
+                }
+            }
+        });
     }
 
     let web_dir = web_dir();

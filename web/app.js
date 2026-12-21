@@ -1,9 +1,9 @@
 import {
+  bustOdds,
   canKeepDie,
   ofAKindWinLabel,
-  scoreHeld,
-  selectionPlayable as heldPlayableUnderCap,
-} from "/scoring.js?v=0";
+  turnPreview,
+} from "/scoring.js";
 
 const PIP_XY = {
   1: [[50, 50]],
@@ -42,11 +42,10 @@ const state = {
   game: null,
   boundCode: null,
   selected: new Set(),
+  turnPending: false,
   reconnecting: false,
   /** True after Create/Join until we render table state (avoids dropping early `state`). */
   pendingTable: false,
-  /** Ignore stale `joined` from auto-rejoin while opening a new table via Create. */
-  awaitingGameCreated: false,
   reportLog: [],
   lastReportSnapshot: null,
 };
@@ -135,7 +134,7 @@ function applyInvite(code, invitePath) {
     ? invitePath
     : `/g/${String(code).toUpperCase()}`;
   const url = `${location.origin}${path}`;
-  history.replaceState(null, "", path);
+  if (location.pathname !== path) history.replaceState(null, "", path);
   const input = $("invite-url");
   if (input) input.value = url;
   const room = $("room-code");
@@ -201,15 +200,27 @@ function socketLooksAlive() {
     !!state.ws &&
     state.ws.readyState === WebSocket.OPEN &&
     !!state.playerId &&
+    !pendingEntry &&
     Date.now() - (state.lastServerAt || 0) < 35_000
   );
 }
 
-let connectEpoch = 0;
+let pendingEntry = null;
+let entryWatchdog = null;
+let reconnectTimer = null;
+let heartbeatTimer = null;
+
+function finishEntry() {
+  clearTimeout(entryWatchdog);
+  pendingEntry = null;
+  state.reconnecting = false;
+}
 
 function dropSocket() {
-  connectEpoch += 1;
-  connecting = null;
+  clearTimeout(reconnectTimer);
+  clearInterval(heartbeatTimer);
+  state.turnPending = false;
+  finishEntry();
   const ws = state.ws;
   state.ws = null;
   state.playerId = null;
@@ -226,221 +237,108 @@ function wsUrl() {
   return `${proto}://${location.host}/ws`;
 }
 
-let connecting = null;
-let connectingEpoch = null;
-let createWatchdogTimer = null;
-
-function clearCreateWatchdog() {
-  if (createWatchdogTimer) {
-    clearTimeout(createWatchdogTimer);
-    createWatchdogTimer = null;
-  }
-}
-
 function createWatchdogMs() {
   const fromWindow = globalThis.__BONES_CREATE_WATCHDOG_MS;
   return typeof fromWindow === "number" && fromWindow >= 500 ? fromWindow : 12_000;
 }
 
-function armCreateWatchdog() {
-  clearCreateWatchdog();
-  createWatchdogTimer = setTimeout(() => {
-    createWatchdogTimer = null;
-    if (!state.awaitingGameCreated) return;
-    if (state.boundCode || state.game?.code) return;
-    state.awaitingGameCreated = false;
-    state.pendingTable = false;
-    goHome("Could not create a game — try again");
-  }, createWatchdogMs());
-}
-
-function connect() {
-  if (
-    state.ws?.readyState === WebSocket.OPEN &&
-    state.playerId &&
-    connectingEpoch === connectEpoch
-  ) {
-    return Promise.resolve(state.ws);
+// Errors carry no room or request ID. Give every entry attempt its own socket
+// so an old auto-rejoin can never answer a later manual join or create.
+function connect(request, attempt = 0) {
+  pendingEntry = request;
+  const creating = request.type === "create_game";
+  let ws = null;
+  function disconnected() {
+    if (state.ws !== ws) return;
+    if (pendingEntry && !state.reconnecting) {
+      const message = creating ? "Could not create a game — try again" : "Could not join — try again";
+      goHome(message, request.code);
+      return;
+    }
+    const retry = state.reconnecting ? attempt + 1 : 0;
+    scheduleReconnect("Connection lost — reclaiming your seat…", retry);
   }
-  if (connecting && connectingEpoch === connectEpoch) return connecting;
-  const epoch = connectEpoch;
-  connectingEpoch = epoch;
-  connecting = new Promise((resolve, reject) => {
-    const ws = new WebSocket(wsUrl());
-    state.ws = ws;
-    state.playerId = null;
-    let settled = false;
 
-    const timer = setTimeout(() => {
-      fail(new Error("Server did not welcome the connection"));
-      try {
-        ws.close();
-      } catch {
-        /* already closed */
-      }
-    }, 8_000);
-
-    function succeed(value) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve(value);
-    }
-
-    function fail(err) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    }
-
-    ws.addEventListener("open", () => {
-      startHeartbeat(ws);
-    });
-    ws.addEventListener("error", () => fail(new Error("Could not connect")));
-    ws.addEventListener("message", (ev) => {
-      let msg;
-      try {
-        msg = JSON.parse(ev.data);
-      } catch (e) {
-        console.error(e);
-        return;
-      }
-      try {
-        onServer(msg);
-      } catch (e) {
-        console.error(e);
-        toast("Something went wrong updating the table — try refresh");
-      }
+  try {
+    ws = new WebSocket(wsUrl());
+  } catch {
+    disconnected();
+    return;
+  }
+  state.ws = ws;
+  // Cover both a missing welcome and a lost reply after the request was sent.
+  entryWatchdog = setTimeout(disconnected, creating ? createWatchdogMs() : 8_000);
+  ws.addEventListener("open", () => {
+    if (state.ws === ws) startHeartbeat(ws);
+  });
+  ws.addEventListener("error", disconnected);
+  ws.addEventListener("close", disconnected);
+  ws.addEventListener("message", (ev) => {
+    if (state.ws !== ws) return;
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "welcome" && state.playerId) return;
+      onServer(msg);
       if (msg.type === "welcome") {
-        if (connectEpoch !== epoch) return;
-        succeed(ws);
+        if (ws.readyState !== WebSocket.OPEN || !state.playerId) return disconnected();
+        ws.send(JSON.stringify({ ...request, seat_key: creating ? rotateSeatKey() : seatKey() }));
       }
-    });
-    ws.addEventListener("close", () => {
-      if (!settled) {
-        fail(new Error("Disconnected"));
-        return;
-      }
-      if (state.ws !== ws || connectEpoch !== epoch) return;
-      if (lastRoomCode() || state.boundCode || state.game?.code) {
-        if (!state.awaitingGameCreated) {
-          scheduleReconnect("Connection lost — reclaiming your seat…");
-        }
-      } else {
-        toast("Disconnected — refresh to rejoin");
-      }
-    });
-  }).finally(() => {
-    if (connectingEpoch === epoch) {
-      connecting = null;
-      connectingEpoch = null;
+      // A broadcast can arrive before the join acknowledgement.
+      if (pendingEntry && state.game === msg) finishEntry();
+    } catch (e) {
+      console.error(e);
+      toast("Something went wrong updating the table — try refresh");
     }
   });
-  return connecting;
 }
 
 const PING_STALE_MS = 45_000;
 
 function startHeartbeat(ws) {
   state.lastServerAt = Date.now();
-  const timer = setInterval(() => {
-    if (state.ws !== ws || ws.readyState !== WebSocket.OPEN) {
-      clearInterval(timer);
-      return;
-    }
+  heartbeatTimer = setInterval(() => {
+    if (state.ws !== ws) return;
     if (Date.now() - state.lastServerAt > PING_STALE_MS) {
-      clearInterval(timer);
-      ws.close();
+      scheduleReconnect("Connection lost — reclaiming your seat…");
     }
   }, 5_000);
 }
 
-async function joinLastRoom() {
+function scheduleReconnect(message, attempt = 0) {
+  if (!attempt && (state.reconnecting || pendingEntry)) return;
+  dropSocket();
   const code = (state.boundCode || state.game?.code || lastRoomCode() || "").trim().toUpperCase();
-  if (!code) return false;
   const name = (state.playerName || localStorage.getItem("bones-name") || "").trim();
-  if (!name) return false;
+  if (!code || !name) return;
   state.playerName = name;
-  applyInvite(code);
-  rememberRoom(code);
-  if (!socketLooksAlive()) {
-    dropSocket();
-    await connect();
-  }
-  send({ type: "join_game", code, name, seat_key: seatKey() });
-  return true;
-}
-
-function scheduleReconnect(message) {
-  if (state.reconnecting) return;
-  if (state.awaitingGameCreated) return;
-  const code = state.boundCode || state.game?.code || lastRoomCode();
-  if (!code) return;
   state.reconnecting = true;
-  toast(message || "Rejoining your table…");
-  const attempt = async (n) => {
-    try {
-      if (!state.reconnecting) return;
-      const ok = await joinLastRoom();
-      if (!ok) {
-        state.reconnecting = false;
-        return;
-      }
-      state.reconnecting = false;
-    } catch {
-      if (!state.reconnecting) return;
-      setTimeout(() => attempt(n + 1), Math.min(1000 * 2 ** n, 15000));
-    }
-  };
-  setTimeout(() => attempt(0), 400);
+  if (!attempt) toast(message || "Rejoining your table…");
+  const delay = attempt ? Math.min(1000 * 2 ** (attempt - 1), 15_000) : 400;
+  reconnectTimer = setTimeout(() => connect({ type: "join_game", code, name }, attempt), delay);
 }
 
 function resumeIfNeeded() {
-  if (state.awaitingGameCreated) return;
-  const code = (state.boundCode || state.game?.code || lastRoomCode() || "").trim().toUpperCase();
-  if (!code) return;
-  if (!(state.playerName || localStorage.getItem("bones-name") || "").trim()) return;
-  if (socketLooksAlive()) {
-    const bound = (state.boundCode || state.game?.code || "").trim().toUpperCase();
-    if (!bound || bound === code) return;
-  } else if (state.ws?.readyState === WebSocket.OPEN) {
-    try {
-      state.ws.close();
-    } catch {
-      /* half-open; close handler will reclaim */
-    }
-    return;
-  }
-  scheduleReconnect("Rejoining your table…");
+  if (socketLooksAlive()) requestSync();
+  else scheduleReconnect("Rejoining your table…");
 }
 
 function send(msg) {
   if (state.ws?.readyState === WebSocket.OPEN) {
+    if (pendingEntry && msg.type !== "pong") return;
     state.ws.send(JSON.stringify(msg));
     return;
   }
-  const atTable = Boolean(state.boundCode || state.game?.code || lastRoomCode());
-  if (atTable && !state.awaitingGameCreated && msg.type !== "join_game") {
-    scheduleReconnect("Connection lost — reclaiming your seat…");
-  }
+  scheduleReconnect("Connection lost — reclaiming your seat…");
 }
 
-function requireSend(msg) {
-  if (state.ws?.readyState !== WebSocket.OPEN) {
-    throw new Error("Not connected — try again");
-  }
-  state.ws.send(JSON.stringify(msg));
-}
-
-function requestSync() {
+function requestSync(force = false) {
   const code = state.boundCode || state.game?.code;
   if (!code) return;
   if (!socketLooksAlive()) {
     scheduleReconnect();
     return;
   }
-  send({ type: "sync" });
+  send({ type: "sync", version: force ? undefined : state.game?.version });
 }
 
 function onServer(msg) {
@@ -454,34 +352,27 @@ function onServer(msg) {
       requestSync();
       break;
     case "error":
-      if (msg.message === "Game not found") {
-        // Stale auto-rejoin can finish after create/join; never tear down a live table.
-        if (state.game?.code || state.boundCode || state.pendingTable) {
-          break;
-        }
-        const wasAtTable = Boolean(state.reconnecting || storedRoomCode());
-        goHome(wasAtTable ? "That table is gone" : msg.message);
+      if (state.turnPending) {
+        state.turnPending = false;
+        if (state.game) renderGame();
+      }
+      if (pendingEntry && !state.reconnecting) {
+        // Keep a rejected manual code editable, but never auto-rejoin it.
+        goHome(msg.message, pendingEntry.code);
         break;
       }
-      if (state.pendingTable && !state.game) {
-        state.pendingTable = false;
+      if (msg.message === "Game not found" || state.reconnecting) {
+        goHome(msg.message === "Game not found" ? "That table is gone" : msg.message);
+        break;
       }
       showHomeError(msg.message);
       toast(msg.message);
       break;
     case "joined":
-      if (state.awaitingGameCreated) {
-        break;
-      }
-      // fall through with game_created handling
-      /* falls through */
     case "game_created": {
-      if (msg.type === "game_created") {
-        state.awaitingGameCreated = false;
-      }
+      finishEntry();
       const joinedCode = String(msg.code || "").toUpperCase();
       state.boundCode = joinedCode;
-      state.reconnecting = false;
       applyInvite(msg.code, msg.invite_path);
       rememberRoom(msg.code);
       const alreadySeated =
@@ -492,7 +383,6 @@ function onServer(msg) {
         state.pendingTable = true;
         openTableShell(msg.code, msg.invite_path);
       }
-      queueMicrotask(() => requestSync());
       break;
     }
     case "state": {
@@ -507,6 +397,17 @@ function onServer(msg) {
           break;
         }
       }
+      const previous = state.game;
+      const sameSeat = previous && previous.log_path === msg.log_path && previous.you_are === msg.you_are;
+      if (sameSeat && msg.version < previous.version) break;
+      if (msg.log_after != null) {
+        const last = previous?.event_log?.at(-1)?.seq ?? 0;
+        if (!sameSeat || previous.version + 1 !== msg.version || last !== msg.log_after) {
+          requestSync(true);
+          break;
+        }
+        msg.event_log = previous.event_log.concat(msg.event_log).slice(-120);
+      }
       state.boundCode = code;
       state.pendingTable = false;
       {
@@ -515,7 +416,12 @@ function onServer(msg) {
         const kept = (msg.selected || []).filter((i) =>
           canKeepDie(syncMode, msg.dice || [], i),
         );
-        const facesChanged = state._facesKey !== facesKey;
+        // A selection echo isn't a roll acknowledgement. Conversely, a new
+        // roll can produce exactly the same faces (especially with hot dice).
+        const turnChanged = !sameSeat ||
+          previous.event_log?.at(-1)?.seq !== msg.event_log?.at(-1)?.seq;
+        if (turnChanged) state.turnPending = false;
+        const facesChanged = turnChanged || state._facesKey !== facesKey;
         state._facesKey = facesKey;
         if (facesChanged || !isPickingKeep(msg)) {
           state.selected = new Set(kept);
@@ -526,8 +432,11 @@ function onServer(msg) {
       state.lastReportSnapshot = snapshotFromGame(msg);
       state.game = msg;
       state.reconnecting = false;
-      applyInvite(msg.code, msg.invite_path);
-      rememberRoom(msg.code);
+      if (!sameSeat) {
+        rememberRoom(msg.code);
+        // Opt in only after the complete first snapshot on this socket.
+        if (msg.version != null) queueMicrotask(() => requestSync());
+      }
       renderGame();
       renderTimer();
       break;
@@ -651,25 +560,21 @@ async function submitBugReport(ev) {
   }
 }
 
-function goHome(message) {
+function goHome(message, retryCode = "") {
   if (state.game) state.lastReportSnapshot = snapshotFromGame(state.game);
+  dropSocket();
   state.game = null;
   state.boundCode = null;
   state.selected = new Set();
-  state.reconnecting = false;
   state.pendingTable = false;
-  state.awaitingGameCreated = false;
   forgetRoom();
   history.replaceState(null, "", "/");
-  const wrap = $("join-code-wrap");
-  if (wrap) wrap.classList.add("hidden");
-  const codeInput = $("join-code");
-  if (codeInput) codeInput.value = "";
+  $("join-code-wrap").classList.toggle("hidden", !retryCode);
+  $("join-code").value = retryCode;
   showScreen("home");
-  if (message) {
-    showHomeError(message);
-    toast(message);
-  }
+  showHomeError(message);
+  if (retryCode) $("join-code").select();
+  if (message) toast(message);
 }
 
 function showHomeError(text) {
@@ -687,11 +592,6 @@ function openTableShell(code, invite_path) {
   applyInvite(code, invite_path);
   const status = $("status");
   if (status) status.textContent = "Opening table…";
-}
-
-function beginTableIntent() {
-  state.reconnecting = false;
-  state.pendingTable = true;
 }
 
 function renderGame() {
@@ -719,8 +619,8 @@ function renderGame() {
   renderScoreboard(g);
   updateTurnScore(g);
   renderDice(g);
-  renderActions(g);
   renderLobbySettings(g);
+  renderActions(g);
   renderLobbyBots(g);
   renderGameLog(g);
   renderRules(g);
@@ -827,12 +727,13 @@ function renderGameLog(g) {
   if (!panel || !list) return;
   const inLobby = g.phase === "lobby";
   panel.classList.toggle("hidden", inLobby);
-  if (inLobby) return;
+  if (inLobby) {
+    list.replaceChildren();
+    delete list.dataset.lastSeq;
+    return;
+  }
 
   const entries = Array.isArray(g.event_log) ? g.event_log : [];
-  const ordered = [...entries].sort(
-    (a, b) => Number(b.seq || 0) - Number(a.seq || 0),
-  );
   if (count) {
     count.textContent = entries.length ? `(${entries.length})` : "";
   }
@@ -840,14 +741,15 @@ function renderGameLog(g) {
     empty.classList.toggle("hidden", entries.length > 0);
   }
 
-  const lastSeq = ordered.length ? Number(ordered[0].seq) : 0;
-  const wasOpen = panel.open;
-  const scrollTopBefore = list.scrollTop;
-  const atTop = list.scrollTop <= 48;
-
-  if (Number(list.dataset.lastSeq) === lastSeq && list.childElementCount === ordered.length) {
+  if (!panel.open) return;
+  const lastSeq = entries.at(-1)?.seq ?? 0;
+  if (list.dataset.table === g.log_path &&
+      Number(list.dataset.lastSeq) === lastSeq && list.childElementCount === entries.length) {
     return;
   }
+  const scrollTopBefore = list.scrollTop;
+  const atTop = list.scrollTop <= 48;
+  const ordered = [...entries].reverse();
 
   list.replaceChildren(
     ...ordered.map((entry) => {
@@ -899,11 +801,10 @@ function renderGameLog(g) {
   );
 
   list.dataset.lastSeq = String(lastSeq);
-  if (wasOpen) {
-    requestAnimationFrame(() => {
-      list.scrollTop = atTop ? 0 : scrollTopBefore;
-    });
-  }
+  list.dataset.table = g.log_path;
+  requestAnimationFrame(() => {
+    list.scrollTop = atTop ? 0 : scrollTopBefore;
+  });
 }
 
 function rulesForGame(g) {
@@ -913,7 +814,7 @@ function rulesForGame(g) {
   const sharedTail = [
     "Seat order and who opens each round are set when the game starts (shuffle optional); play goes around the table in that order",
     "Not on the board yet? A blank opening roll gets one automatic mulligan re-roll that turn",
-    `First to <strong>exactly ${limit}</strong> wins`,
+    `Reach <strong>exactly ${limit}</strong> to win, even on your first bank. If every scoring choice goes over, you bust`,
     `On the board? You can always steal leftover dice — even if it would go over ${limit} (roll a scoring die to bust and burn the points; otherwise they keep the bank)`,
     idle,
   ];
@@ -994,6 +895,8 @@ function renderLobbySettings(g) {
   const note = $("lobby-settings-note");
   if (note) note.classList.toggle("hidden", isHost);
 
+  // Keep a host's invalid draft visible across table refreshes until corrected.
+  if (isHost && invalidLobbyCode === g.code) return;
   lobbySettingsSyncing = true;
   const mode = gameMode(g);
   document.querySelectorAll('input[name="game-mode"]').forEach((input) => {
@@ -1033,6 +936,7 @@ function renderLobbySettings(g) {
     }
   }
   lobbySettingsSyncing = false;
+  validateLobbyLimit(g);
 }
 
 const BOT_DIFFICULTIES = [
@@ -1133,6 +1037,7 @@ function renderLobbyBots(g) {
 }
 
 let lobbySettingsSyncing = false;
+let invalidLobbyCode = null;
 
 function currentLobbyMode() {
   const checked = document.querySelector('input[name="game-mode"]:checked');
@@ -1170,15 +1075,34 @@ function currentBoardThreshold() {
   return parseBoardThreshold($("board-threshold")?.value);
 }
 
-function parseWinScore(raw, fallback = DEFAULT_WIN_SCORE) {
-  if (raw == null || String(raw).trim() === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.round(n);
+function validateLobbyLimit(g) {
+  const win = $("win-score");
+  const limit = win.valueAsNumber;
+  const minimum = 2 * currentBoardThreshold();
+  let error = "";
+  if (!win.disabled) {
+    if (!(limit > 0) || limit % 50 !== 0) {
+      error = "Game limit must be a positive multiple of 50.";
+    } else if (limit > Number(win.max)) {
+      error = `Game limit cannot exceed ${formatScore(win.max)}.`;
+    } else if (limit < minimum) {
+      error = `Use at least ${formatScore(Math.ceil(minimum / 50) * 50)} (2× the board minimum).`;
+    }
+  }
+  invalidLobbyCode = error ? g.code : null;
+  win.setCustomValidity(error);
+  win.setAttribute("aria-invalid", String(!!error));
+  const message = $("win-score-error");
+  if (message.textContent !== error) message.textContent = error;
+  return !error;
 }
 
-function currentWinScore() {
-  return parseWinScore($("win-score")?.value);
+function refreshLobbyLimit() {
+  const g = state.game;
+  if (g?.phase !== "lobby") return;
+  const valid = validateLobbyLimit(g);
+  renderActions(g);
+  return valid;
 }
 
 function setBoardThresholdValue(el, value) {
@@ -1206,11 +1130,13 @@ function nudgeBoardThreshold(delta) {
   setBoardThresholdValue(el, Math.max(0, next));
 }
 
-function nudgeWinScore(delta) {
+function nudgeWinScore(delta, from) {
   const el = $("win-score");
   if (!el || el.disabled) return;
-  const next = parseWinScore(el.value) + delta;
-  setWinScoreValue(el, Math.max(1, next));
+  const step = Number(el.step);
+  const current = from ?? (el.valueAsNumber || DEFAULT_WIN_SCORE);
+  const next = Math.round(current / step) * step + delta;
+  setWinScoreValue(el, Math.min(Number(el.max), Math.max(step, next)));
 }
 
 function isTypedBoardInput(e) {
@@ -1223,10 +1149,11 @@ function sendLobbySettings() {
   if (lobbySettingsSyncing) return;
   const g = state.game;
   if (!g || g.phase !== "lobby" || g.you_are !== g.host_id) return;
+  if (!refreshLobbyLimit()) return;
   const mode = currentLobbyMode();
   const idle_timeout_secs = currentIdleTimeoutSecs();
   const board_threshold = currentBoardThreshold();
-  const win_score = currentWinScore();
+  const win_score = $("win-score").valueAsNumber;
   const shuffle_player_order = !!$("shuffle-player-order")?.checked;
   const sameIdle =
     (g.idle_timeout_secs == null && idle_timeout_secs == null) ||
@@ -1313,18 +1240,6 @@ function currentPlayer(g) {
   return g.players?.find((p) => p.id === g.you_are) || null;
 }
 
-/** Selection is usable for roll/bank (scores, and won't go over the limit if on the board). */
-function selectionPlayable(g, held) {
-  const me = currentPlayer(g);
-  return heldPlayableUnderCap(
-    held,
-    me?.score ?? 0,
-    g.turn_points,
-    !!me?.on_board,
-    winScore(g),
-  );
-}
-
 function updateTurnScore(g) {
   const tp = $("turn-points");
   if (g.phase !== "playing" && g.phase !== "steal_window") {
@@ -1333,16 +1248,16 @@ function updateTurnScore(g) {
   }
   tp.classList.remove("hidden");
   let shown = g.turn_points;
-  if (g.awaiting_keep && !g.bust) {
-    const mode = gameMode(g);
-    const held = scoreHeld(mode, g.dice || [], [...state.selected]);
-    if (held?.autoWin) {
-      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · ${ofAKindWinLabel(mode)} wins`;
+  const player = actingPlayer(g);
+  if (player && g.awaiting_keep && !g.bust) {
+    const preview = turnPreview(g, player, [...selectedSet(g)]);
+    if (preview.autoWin) {
+      tp.innerHTML = `Turn: <strong>${formatScore(g.turn_points)}</strong> · ${ofAKindWinLabel(gameMode(g))} wins`;
       return;
     }
-    shown += held?.points ?? 0;
-    if (held && held.points > 0 && !selectionPlayable(g, held)) {
-      tp.innerHTML = `Turn: <strong>${formatScore(shown)}</strong> · over ${formatScore(winScore(g))} — unselect`;
+    shown = preview.points;
+    if (preview.overLimit) {
+      tp.innerHTML = `Turn: <strong>${formatScore(shown)}</strong> · over ${formatScore(winScore(g))}${g.you_can_act ? " — unselect" : ""}`;
       return;
     }
   }
@@ -1382,9 +1297,10 @@ function syncDieAppearance(g) {
   [...root.children].forEach((btn, i) => {
     const keepable = canKeepDie(mode, g.dice, i);
     btn.classList.toggle("selected", selected.has(i) && keepable);
+    btn.setAttribute("aria-pressed", String(selected.has(i) && keepable));
     btn.classList.toggle("bust", !!g.bust);
     btn.classList.toggle("dead", !!g.bust || (!keepable && !selected.has(i)));
-    btn.disabled = !selectable || (!keepable && !selected.has(i));
+    btn.disabled = state.turnPending || !selectable || (!keepable && !selected.has(i));
   });
 }
 
@@ -1494,6 +1410,8 @@ function renderActions(g) {
       if (spec.kind === "button") {
         el.type = "button";
         el.addEventListener("click", onActionClick);
+      } else {
+        el.setAttribute("aria-live", "polite");
       }
     }
     if (spec.kind === "note") {
@@ -1502,7 +1420,7 @@ function renderActions(g) {
       el.dataset.type = spec.type;
       el.className = "btn " + spec.className;
       if (el.textContent !== spec.label) el.textContent = spec.label;
-      el.disabled = spec.disabled;
+      el.disabled = spec.disabled || state.turnPending;
     }
     if (root.children[i] !== el) {
       root.insertBefore(el, root.children[i] || null);
@@ -1540,7 +1458,9 @@ function actionSpecs(g) {
             : `Need ${need} more players to start.`,
         );
       }
-      btn("start", "Start game", "start_game", { disabled: g.players.length < 2 });
+      btn("start", "Start game", "start_game", {
+        disabled: g.players.length < 2 || invalidLobbyCode === g.code,
+      });
     } else {
       note("wait-host", "Waiting for host to start…");
     }
@@ -1553,16 +1473,24 @@ function actionSpecs(g) {
     return specs;
   }
 
-  const me = g.players.find((p) => p.id === g.you_are);
+  const me = currentPlayer(g);
   if (me?.forfeited) {
     note("forfeit", "You forfeited — watching.");
     btn("leave", "Leave table", "leave_table", { className: "ghost" });
     return specs;
   }
 
+  const showOdds = (count, points, mulligan = false) => {
+    if (!$("show-bust-odds").checked) return;
+    const room = winScore(g) - me.score - points;
+    const chance = bustOdds(gameMode(g), count, room, mulligan);
+    if (chance == null) return;
+    const percent = Number((chance * 100).toFixed(2));
+    note("bust-odds", `Bust odds: ${percent}%${mulligan ? " (with mulligan)" : ""}`);
+  };
+
   if (g.phase === "steal_window") {
     if (g.steal_available) {
-      const me = currentPlayer(g);
       const pending = Number(g.pending_bank?.points) || 0;
       const limit = winScore(g);
       const wouldBust =
@@ -1575,24 +1503,32 @@ function actionSpecs(g) {
       }
       btn("steal", wouldBust ? "Steal & bust" : "Steal!", "steal");
       btn("decline", "Let them keep it", "decline_steal", { className: "ghost" });
+      showOdds(g.pending_bank?.leftover, pending);
     } else {
       note("wait-steal", "Waiting on the next player…");
     }
   } else if (!g.you_can_act) {
     note("wait-turn", "Waiting for your turn…");
-  } else if (g.awaiting_keep) {
-    const mode = gameMode(g);
-    const held = scoreHeld(mode, g.dice || [], [...state.selected]);
-    const canScore = held && selectionPlayable(g, held);
-    btn("roll", "Roll", "roll", { disabled: !canScore });
-    btn("bank", "Bank", "bank", { className: "ghost", disabled: !canScore });
   } else {
-    btn("roll", "Roll", "roll");
+    const preview = turnPreview(g, me, [...state.selected]);
+    const { count, points, shortfall, canRoll, canBank } = preview;
+    if (preview.autoWin) {
+      btn("bank", "Claim win", "bank");
+      return specs;
+    }
+    btn("roll", `Roll ${count} ${count === 1 ? "die" : "dice"}`, "roll", { disabled: !canRoll });
+    if (g.awaiting_keep || points > 0) {
+      btn("bank", `Bank ${formatScore(points)}`, "bank", { className: "ghost", disabled: !canBank });
+      if (shortfall > 0) {
+        note("bank-shortfall", `Need ${formatScore(shortfall)} more to get on the board.`);
+      }
+    }
+    if (canRoll) showOdds(count, points, preview.mulligan);
   }
   return specs;
 }
 
-async function onActionClick(ev) {
+function onActionClick(ev) {
   const type = ev.currentTarget.dataset.type;
   if (!type || ev.currentTarget.disabled) return;
   if (type === "leave_table") {
@@ -1606,9 +1542,10 @@ async function onActionClick(ev) {
   }
   const indices = [...state.selected].sort((a, b) => a - b);
   if (type === "roll" || type === "bank") {
+    state.turnPending = true;
+    renderActions(state.game);
+    syncDieAppearance(state.game);
     send({ type, indices });
-  } else if (type === "keep") {
-    send({ type: "keep", indices });
   } else {
     send({ type });
   }
@@ -1704,7 +1641,7 @@ async function boot() {
     applyInvite(code);
   }
 
-  $("home-form").addEventListener("submit", async (e) => {
+  $("home-form").addEventListener("submit", (e) => {
     e.preventDefault();
     showHomeError("");
     const name = $("player-name").value.trim();
@@ -1712,41 +1649,21 @@ async function boot() {
     state.playerName = name;
     localStorage.setItem("bones-name", name);
 
-    const intent = e.submitter?.value || "create";
-    try {
-      if (intent === "create") {
-        history.replaceState(null, "", "/");
-        forgetRoom();
-        state.game = null;
-        state.boundCode = null;
-        beginTableIntent();
-        state.awaitingGameCreated = true;
-        dropSocket();
-      }
-      await connect();
-      if (state.ws?.readyState !== WebSocket.OPEN || !state.playerId) {
-        throw new Error("Not connected — try again");
-      }
-      if (intent === "create") {
-        requireSend({ type: "create_game", name, seat_key: rotateSeatKey() });
-        return;
-      }
-      let joinCode = ($("join-code").value || pathCode()).trim().toUpperCase();
-      if (!joinCode) {
-        $("join-code-wrap").classList.remove("hidden");
-        $("join-code").focus();
-        showHomeError("Enter a game code");
-        return;
-      }
-      beginTableIntent();
-      send({ type: "join_game", code: joinCode, name, seat_key: seatKey() });
-      rememberRoom(joinCode);
-      applyInvite(joinCode);
-    } catch (err) {
-      state.awaitingGameCreated = false;
-      state.pendingTable = false;
-      showHomeError(err.message || "Connection failed");
+    const joining = e.submitter?.value === "join";
+    const code = $("join-code").value.trim().toUpperCase();
+    if (joining && !code) {
+      $("join-code-wrap").classList.remove("hidden");
+      $("join-code").focus();
+      showHomeError("Enter a game code");
+      return;
     }
+    dropSocket();
+    history.replaceState(null, "", "/");
+    forgetRoom();
+    state.game = null;
+    state.boundCode = null;
+    state.pendingTable = true;
+    connect(joining ? { type: "join_game", code, name } : { type: "create_game", name });
   });
 
   $("leave-table")?.addEventListener("click", leaveTable);
@@ -1763,6 +1680,13 @@ async function boot() {
     if (e.target === e.currentTarget) e.currentTarget.close();
   });
   $("report-form")?.addEventListener("submit", submitBugReport);
+
+  const oddsToggle = $("show-bust-odds");
+  oddsToggle.checked = localStorage.getItem("bones-bust-odds") === "1";
+  oddsToggle.addEventListener("change", () => {
+    localStorage.setItem("bones-bust-odds", oddsToggle.checked ? "1" : "0");
+    if (state.game) renderActions(state.game);
+  });
 
   $("settings-end-game")?.addEventListener("click", () => {
     if (!window.confirm("End the game now? Highest score on the board wins.")) return;
@@ -1866,6 +1790,7 @@ async function boot() {
         }
       }
       boardThreshold.dataset.boardLast = boardThreshold.value;
+      refreshLobbyLimit();
     });
     boardThreshold.addEventListener("change", () => {
       if (String(boardThreshold.value).trim() === "") {
@@ -1889,32 +1814,27 @@ async function boot() {
       if (!isTypedBoardInput(e)) {
         const prev = Number(winScoreInput.dataset.winLast);
         const next = Number(winScoreInput.value);
-        if (Number.isFinite(prev) && Number.isFinite(next) && Math.abs(next - prev) === 1) {
-          const nudged = prev + (next - prev) * WIN_SCORE_NUDGE;
-          setWinScoreValue(winScoreInput, Math.max(1, nudged));
+        if (prev > 0 && next > 0 && Math.abs(next - prev) === Number(winScoreInput.step)) {
+          nudgeWinScore(Math.sign(next - prev) * WIN_SCORE_NUDGE, prev);
         }
       }
       winScoreInput.dataset.winLast = winScoreInput.value;
+      refreshLobbyLimit();
     });
-    winScoreInput.addEventListener("change", () => {
-      if (String(winScoreInput.value).trim() === "") {
-        setWinScoreValue(winScoreInput, DEFAULT_WIN_SCORE);
-      } else {
-        winScoreInput.dataset.winLast = winScoreInput.value;
-      }
-      sendLobbySettings();
-    });
+    winScoreInput.addEventListener("change", sendLobbySettings);
   }
 
   setInterval(renderTimer, 250);
-  setInterval(requestSync, 1_000);
+  $("game-log").addEventListener("toggle", () => {
+    if (state.game) renderGameLog(state.game);
+  });
 
   const onForeground = () => {
     if (document.visibilityState === "visible") resumeIfNeeded();
   };
   document.addEventListener("visibilitychange", onForeground);
   window.addEventListener("pageshow", (ev) => {
-    if (ev.persisted) dropSocket();
+    if (ev.persisted && !pendingEntry) dropSocket();
     onForeground();
   });
   window.addEventListener("online", onForeground);

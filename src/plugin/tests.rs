@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 
 fn bind(channels: &NetChannels, id: Uuid) -> mpsc::UnboundedReceiver<ServerMessage> {
     let (tx, rx) = mpsc::unbounded_channel();
-    channels.outbound.lock().unwrap().insert(id, tx);
+    channels.outbound.lock().unwrap().insert(id, tx.into());
     rx
 }
 
@@ -239,7 +239,7 @@ fn guest_receives_live_state_when_host_plays() {
     );
 }
 
-/// After `game_created`, the web client sends `sync` immediately. If Valkey has not
+/// After `game_created`, a client may send `sync` immediately. If Valkey has not
 /// caught up yet, `load_store_room` would see a miss and delete the in-memory room;
 /// `resync_player` must still answer from the local table.
 #[test]
@@ -281,7 +281,7 @@ fn sync_after_create_survives_lagging_valkey_read() {
     );
 
     let _ = take(&mut rx);
-    push(&channels, host, ClientMessage::Sync);
+    push(&channels, host, ClientMessage::Sync { version: None });
     app.update();
 
     let synced = take(&mut rx);
@@ -309,7 +309,7 @@ fn sync_resends_state_to_the_requester() {
     let _ = take(&mut host_rx);
     let _ = take(&mut guest_rx);
 
-    push(&channels, guest, ClientMessage::Sync);
+    push(&channels, guest, ClientMessage::Sync { version: None });
     app.update();
     assert!(take(&mut host_rx).is_empty(), "sync is a private snapshot");
     let synced = take(&mut guest_rx);
@@ -317,4 +317,205 @@ fn sync_resends_state_to_the_requester() {
         m,
         ServerMessage::State(view) if view.you_are == guest && view.phase == GamePhase::Playing
     )));
+}
+
+#[test]
+fn version_checks_are_quiet_and_deltas_recover_with_full_history() {
+    let (mut app, channels, host, guest, code, mut host_rx, mut guest_rx) = two_player_table();
+    let entity = app.world().resource::<GameRooms>().by_code[&code];
+    let version = app.world().get::<Room>(entity).unwrap().version;
+    push(
+        &channels,
+        guest,
+        ClientMessage::Sync {
+            version: Some(version),
+        },
+    );
+    app.update();
+    assert!(take(&mut guest_rx).is_empty());
+
+    push(&channels, host, ClientMessage::StartGame);
+    with_forced_round_starter(0, || app.update());
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after == Some(0) && v.event_log.len() == 1)
+    );
+    take(&mut host_rx);
+    push(&channels, host, ClientMessage::Roll { indices: vec![] });
+    crate::game::with_forced_rolls(vec![vec![1, 2, 3, 4, 5]], || app.update());
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after == Some(1) && v.event_log.len() == 1 && v.event_log[0].seq == 2)
+    );
+    assert!(
+        matches!(take(&mut host_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after.is_none() && v.event_log.len() == 2)
+    );
+    push(&channels, host, ClientMessage::Select { indices: vec![0] });
+    app.update();
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after == Some(2) && v.event_log.is_empty())
+    );
+    push(
+        &channels,
+        guest,
+        ClientMessage::Sync {
+            version: Some(version),
+        },
+    );
+    app.update();
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after.is_none() && v.event_log.len() == 2 && v.version == version + 3)
+    );
+    push(&channels, host, ClientMessage::EndGame);
+    push(&channels, host, ClientMessage::Rematch);
+    app.update();
+    assert!(
+        matches!(take(&mut guest_rx).last(), Some(ServerMessage::State(v))
+        if v.log_after.is_none() && v.event_log.is_empty())
+    );
+}
+
+#[test]
+fn out_of_order_events_cannot_rewind_the_table() {
+    let (mut app, channels, _, _, code, mut rx, _) = two_player_table();
+    let entity = app.world().resource::<GameRooms>().by_code[&code];
+    let mut incoming = app.world().get::<Room>(entity).unwrap().clone();
+    incoming.status_message = "stale".into();
+    for version in [incoming.version, incoming.version - 1] {
+        incoming.version = version;
+        channels
+            .remote_events
+            .lock()
+            .unwrap()
+            .push(StoreEvent::Upsert {
+                room: Box::new(incoming.clone()),
+            });
+    }
+    app.update();
+    assert!(take(&mut rx).is_empty());
+    assert_ne!(
+        app.world().get::<Room>(entity).unwrap().status_message,
+        "stale"
+    );
+}
+
+#[test]
+fn failed_writes_never_publish_or_install_speculative_state() {
+    let (mut app, channels, store) = setup_with_lagging_store();
+    let host = Uuid::new_v4();
+    let mut rx = bind(&channels, host);
+    let seat_key = Uuid::new_v4();
+    push(
+        &channels,
+        host,
+        ClientMessage::CreateGame {
+            name: "Host".into(),
+            seat_key,
+        },
+    );
+    app.update();
+    let code = player_room_code(&channels, host).unwrap();
+    let entity = app.world().resource::<GameRooms>().by_code[&code];
+    take(&mut rx);
+    store.fail_updates(true);
+    push(&channels, host, ClientMessage::AddBot);
+    let replacement = Uuid::new_v4();
+    let mut other = bind(&channels, replacement);
+    push(
+        &channels,
+        replacement,
+        ClientMessage::JoinGame {
+            name: "Other".into(),
+            code: code.clone(),
+            seat_key,
+        },
+    );
+    app.update();
+    for messages in [take(&mut rx), take(&mut other)] {
+        assert!(matches!(messages.as_slice(), [ServerMessage::Error { .. }]));
+    }
+    assert_eq!(player_room_code(&channels, host), Some(code.clone()));
+    assert_eq!(player_room_code(&channels, replacement), None);
+    let room = app.world().get::<Room>(entity).unwrap();
+    assert_eq!(room.players.len(), 1);
+    assert_eq!(room.host_id, host);
+    assert_eq!(room.version, 0);
+
+    mark_disconnected(app.world_mut(), &channels, host);
+    assert!(player_room_code(&channels, host).is_none());
+    assert!(app.world().get::<Room>(entity).unwrap().players[0].connected);
+    store.fail_updates(false);
+    maintain_rooms(app.world_mut(), &channels, crate::game::now_ms() + 2_000);
+    assert!(!app.world().get::<Room>(entity).unwrap().players[0].connected);
+    channels.store.as_ref().unwrap().delete(&code).unwrap();
+    maintain_rooms(
+        app.world_mut(),
+        &channels,
+        crate::game::now_ms() + ROOM_TTL_MS,
+    );
+    assert!(app.world().get::<Room>(entity).is_none());
+}
+
+#[test]
+fn idle_room_cleanup_preserves_live_seats_until_expiry() {
+    let (mut app, channels, host, guest, code, _, mut guest_rx) = two_player_table();
+    mark_disconnected(app.world_mut(), &channels, host);
+    let now = crate::game::now_ms();
+    assert!(player_room_code(&channels, host).is_none());
+    assert_eq!(player_room_code(&channels, guest), Some(code.clone()));
+    assert!(
+        app.world()
+            .resource::<GameRooms>()
+            .by_code
+            .contains_key(&code)
+    );
+    maintain_rooms(app.world_mut(), &channels, now + ROOM_TTL_MS);
+    assert!(channels.player_rooms.lock().unwrap().is_empty());
+    assert!(app.world().resource::<GameRooms>().by_code.is_empty());
+    assert!(
+        take(&mut guest_rx)
+            .iter()
+            .any(|m| matches!(m, ServerMessage::Error { message } if message == "Game not found"))
+    );
+}
+
+#[test]
+fn host_can_reconnect_during_grace_but_not_take_control_back_after_handoff() {
+    let (mut app, channels, host, guest, code, _, _) = two_player_table();
+    let entity = app.world().resource::<GameRooms>().by_code[&code];
+    let seat_key = app.world().get::<Room>(entity).unwrap().players[0].seat_key;
+    let reclaim = |app: &mut App| {
+        let id = Uuid::new_v4();
+        push(
+            &channels,
+            id,
+            ClientMessage::JoinGame {
+                code: code.clone(),
+                name: "Host".into(),
+                seat_key,
+            },
+        );
+        app.update();
+        id
+    };
+    mark_disconnected(app.world_mut(), &channels, host);
+    let deadline = app
+        .world()
+        .get::<Room>(entity)
+        .unwrap()
+        .host_grace_until_ms
+        .unwrap();
+    maintain_rooms(app.world_mut(), &channels, deadline - 2_000);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, host);
+    let back = reclaim(&mut app);
+    maintain_rooms(app.world_mut(), &channels, deadline);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, back);
+    mark_disconnected(app.world_mut(), &channels, back);
+    maintain_rooms(app.world_mut(), &channels, deadline + 2_000);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, guest);
+    reclaim(&mut app);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, guest);
 }

@@ -76,7 +76,8 @@ for (const c of file.cases) {
   }
 
   if (!ok) {
-    console.error(`${c.id}: expected ${JSON.stringify(c.want ?? c.keep)} ${detail}`);
+    const expected = "playable" in c ? c.playable : "keep" in c ? c.keep : c.want;
+    console.error(`${c.id}: expected ${JSON.stringify(expected)} ${detail}`);
     failed += 1;
   }
 }

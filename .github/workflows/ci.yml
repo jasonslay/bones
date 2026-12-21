@@ -48,6 +48,9 @@ jobs:
       - name: Scoring fixtures (JS)
         run: node scripts/check-scoring-fixtures.mjs
 
+      - name: Turn controls and bust odds
+        run: node --test tests/turn-controls.test.mjs
+
   e2e:
     runs-on: ubuntu-24.04
     needs: rust

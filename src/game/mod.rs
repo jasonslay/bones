@@ -31,6 +31,8 @@ pub struct GameRooms {
 pub struct Room {
     pub code: String,
     pub host_id: Uuid,
+    #[serde(default)]
+    pub host_grace_until_ms: Option<u64>,
     pub players: Vec<Player>,
     pub phase: GamePhase,
     #[serde(default)]
@@ -89,6 +91,20 @@ fn default_board_threshold() -> u32 {
 
 fn default_win_score() -> u32 {
     DEFAULT_WIN_SCORE
+}
+
+fn validate_win_score(win_score: u32, board_threshold: u32) -> Result<(), String> {
+    if win_score == 0 || !win_score.is_multiple_of(50) {
+        return Err("Game limit must be a positive multiple of 50".into());
+    }
+    let min_win = board_threshold.saturating_mul(2);
+    if win_score < min_win {
+        return Err(format!(
+            "Game limit must be at least {} (2× on-the-board minimum)",
+            format_points(min_win)
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -228,6 +244,7 @@ impl Room {
         Self {
             code,
             host_id: host.id,
+            host_grace_until_ms: None,
             players: vec![host],
             phase: GamePhase::Lobby,
             mode,
@@ -464,6 +481,7 @@ impl Room {
     fn retarget_player_id(&mut self, old_id: Uuid, new_id: Uuid) {
         if self.host_id == old_id {
             self.host_id = new_id;
+            self.host_grace_until_ms = None;
         }
         if self.winner_id == Some(old_id) {
             self.winner_id = Some(new_id);
@@ -475,15 +493,47 @@ impl Room {
         }
     }
 
+    /// Keep an eligible host, otherwise promote the first connected human in
+    /// seat order. For transient disconnects, call only after reconnect grace.
+    pub fn ensure_human_host(&mut self) -> bool {
+        let Some(next) = self
+            .players
+            .iter()
+            .filter(|p| p.connected && !p.forfeited && !p.is_bot)
+            .min_by_key(|p| p.id != self.host_id)
+        else {
+            return false;
+        };
+        if next.id == self.host_id {
+            return false;
+        }
+        self.host_id = next.id;
+        self.host_grace_until_ms = None;
+        true
+    }
+
+    fn replace_departed_host(&mut self, departed: Uuid) {
+        // Only explicit departures bypass grace. If nobody can take control
+        // yet, keep a remaining seat as a placeholder until a human joins.
+        if self.host_id == departed
+            && !self.ensure_human_host()
+            && let Some(next) = self
+                .players
+                .iter()
+                .find(|p| p.id != departed && !p.forfeited)
+        {
+            self.host_id = next.id;
+            self.host_grace_until_ms = None;
+        }
+    }
+
     /// Drop this seat from a lobby, or unbind the live connection from a started game.
     /// Returns the connection id that was sitting in the seat.
     pub fn vacate_seat(&mut self, seat_key: Uuid) -> Option<(Uuid, bool)> {
         let idx = self.seat_index(seat_key)?;
         if self.phase == GamePhase::Lobby {
             let removed = self.players.remove(idx);
-            if !self.players.is_empty() && self.host_id == removed.id {
-                self.host_id = self.players[0].id;
-            }
+            self.replace_departed_host(removed.id);
             if !self.players.is_empty() {
                 self.status_message =
                     format!("{} left — {} player(s).", removed.name, self.players.len());
@@ -508,10 +558,16 @@ impl Room {
         self.players[idx].id = ghost;
         self.players[idx].connected = false;
         self.retarget_player_id(old_id, ghost);
+        self.replace_departed_host(ghost);
         Some(old_id)
     }
 
     pub fn view_for(&self, you: Uuid) -> GameView {
+        self.view_since(you, None)
+    }
+
+    pub(crate) fn view_since(&self, you: Uuid, log_after: Option<u64>) -> GameView {
+        let start = log_after.map_or(0, |seq| self.event_log.partition_point(|e| e.seq <= seq));
         let you_forfeited = self
             .player_index(you)
             .is_some_and(|i| self.players[i].forfeited);
@@ -534,6 +590,8 @@ impl Room {
 
         GameView {
             code: self.code.clone(),
+            version: self.version,
+            log_after,
             invite_path: invite_path(&self.code),
             log_path: game_log_path(&self.code, self.log_token),
             phase: self.phase,
@@ -577,7 +635,7 @@ impl Room {
             message: self.status_message.clone(),
             winner_id: self.winner_id,
             action_deadline_ms: self.action_deadline_ms,
-            event_log: self.event_log.clone(),
+            event_log: self.event_log[start..].to_vec(),
         }
     }
 
@@ -711,16 +769,7 @@ impl Room {
             board_threshold
         };
         let win_score = win_score.unwrap_or(self.win_score);
-        if win_score == 0 {
-            return Err("Game limit must be at least 1".into());
-        }
-        let min_win = board_threshold.saturating_mul(2);
-        if win_score < min_win {
-            return Err(format!(
-                "Game limit must be at least {} (2× on-the-board minimum)",
-                format_points(min_win)
-            ));
-        }
+        validate_win_score(win_score, board_threshold)?;
         self.mode = mode;
         self.board_threshold = board_threshold;
         self.win_score = win_score;
@@ -755,6 +804,8 @@ impl Room {
         if self.players.len() < 2 {
             return Err("Need at least 2 players".into());
         }
+        // Older persisted lobbies may predate exact-score target validation.
+        validate_win_score(self.win_score, self.board_threshold)?;
         self.event_log.clear();
         self.log_seq = 0;
         self.phase = GamePhase::Playing;
@@ -832,10 +883,6 @@ impl Room {
     }
 
     fn apply_mulligan(&mut self, player_id: Uuid) -> Result<(), String> {
-        let name = self
-            .current_player()
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
         let discarded = self.dice.clone();
         self.mulligan_used = true;
         let full = self.dice_count();
@@ -856,7 +903,11 @@ impl Room {
         self.bust_showing = false;
         self.resolve_rolled_dice(player_id, None)?;
         if self.bust_showing {
-            self.status_message = format!("Mulligan! Still nothing — {name} busted.");
+            self.status_message = if has_any_score(self.mode, &self.dice) {
+                format!("Mulligan! {}", self.status_message)
+            } else {
+                format!("Mulligan! Still nothing — {}", self.status_message)
+            };
         } else if self.winner_id.is_some() {
             self.mulligan_discarded = Some(discarded);
             if !self.status_message.starts_with("Mulligan!") {
@@ -1088,9 +1139,6 @@ impl Room {
             return Ok(());
         }
         let cur = self.current_player().ok_or("No current player")?;
-        if !cur.on_board {
-            return Ok(());
-        }
         let pending = self.turn_points.saturating_add(points);
         let new_score = cur.score.saturating_add(pending);
         if new_score > self.win_score {
@@ -1196,14 +1244,11 @@ impl Room {
             return Err("Nothing to bank".into());
         }
         let cur = self.current_player().ok_or("No current player")?;
-        if !cur.on_board {
-            if points < self.board_threshold {
-                return Err(format!(
-                    "Need at least {} in one turn to get on the board",
-                    format_points(self.board_threshold)
-                ));
-            }
-            return Ok(());
+        if !cur.on_board && points < self.board_threshold {
+            return Err(format!(
+                "Need at least {} in one turn to get on the board",
+                format_points(self.board_threshold)
+            ));
         }
         let new_score = cur.score.saturating_add(points);
         if new_score > self.win_score {
@@ -1245,30 +1290,12 @@ impl Room {
         let points = self.turn_points;
         let leftover = self.steal_leftover;
 
-        if !on_board {
-            let player = self.current_player_mut().unwrap();
-            player.score = points;
-            player.on_board = true;
-            self.status_message =
-                format!("{} is on the board with {}!", name, format_points(points));
-            self.record_log(
-                GameLogKind::OnBoard,
-                player_id,
-                &[],
-                &[],
-                Some(points),
-                Some(points),
-                "",
-            );
-            self.begin_next_turn(false);
-            return Ok(());
-        }
-
         let new_score = score + points;
         let win_score = self.win_score;
         if new_score == win_score {
             let player = self.current_player_mut().unwrap();
             player.score = win_score;
+            player.on_board = true;
             self.winner_id = Some(player_id);
             self.phase = GamePhase::Finished;
             self.clear_action_deadline();
@@ -1286,6 +1313,28 @@ impl Room {
                 Some(win_score),
                 "exact",
             );
+            return Ok(());
+        }
+
+        if !on_board {
+            let player = self.current_player_mut().unwrap();
+            player.score = new_score;
+            player.on_board = true;
+            self.status_message = format!(
+                "{} is on the board with {}!",
+                name,
+                format_points(new_score)
+            );
+            self.record_log(
+                GameLogKind::OnBoard,
+                player_id,
+                &[],
+                &[],
+                Some(points),
+                Some(new_score),
+                "",
+            );
+            self.begin_next_turn(false);
             return Ok(());
         }
 
@@ -1315,11 +1364,7 @@ impl Room {
             self.set_action_deadline();
             Ok(())
         } else {
-            let new_score = {
-                let player = self.current_player_mut().unwrap();
-                player.score += points;
-                player.score
-            };
+            self.current_player_mut().unwrap().score = new_score;
             self.status_message = format!(
                 "{} banks {}. Score: {}",
                 name,
@@ -1524,12 +1569,7 @@ impl Room {
         let in_steal = self.phase == GamePhase::StealWindow;
         let name = self.players[idx].name.clone();
         self.players[idx].forfeited = true;
-
-        if self.host_id == player_id
-            && let Some(next) = self.players.iter().find(|p| !p.forfeited)
-        {
-            self.host_id = next.id;
-        }
+        self.replace_departed_host(player_id);
 
         let note = match cause {
             ForfeitCause::Manual => "manual",

@@ -11,6 +11,7 @@ pub struct MemoryStore {
     seats: HashMap<Uuid, String>,
     /// Codes for which `get` pretends the room is missing (simulates read lag).
     lagging_reads: HashSet<String>,
+    fail_updates: bool,
 }
 
 #[derive(Clone)]
@@ -37,6 +38,10 @@ impl MemoryStoreHandle {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.lagging_reads.remove(&code.to_uppercase());
     }
+
+    pub fn fail_updates(&self, fail: bool) {
+        self.inner.lock().unwrap().fail_updates = fail;
+    }
 }
 
 pub(super) fn memory_get(inner: &Mutex<MemoryStore>, code: &str) -> Result<Option<Room>, String> {
@@ -60,15 +65,22 @@ pub(super) fn memory_create(inner: &Mutex<MemoryStore>, room: &Room) -> Result<b
 
 pub(super) fn memory_update(inner: &Mutex<MemoryStore>, room: &mut Room) -> Result<bool, String> {
     let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+    if g.fail_updates {
+        return Err("test store unavailable".into());
+    }
     let code = room.code.to_uppercase();
     let Some(existing) = g.rooms.get(&code) else {
         return Ok(false);
     };
-    if existing.version != room.version {
+    if existing.version != room.version || existing.log_token != room.log_token {
         return Ok(false);
     }
     room.version += 1;
-    g.rooms.insert(code, room.clone());
+    if room.players.is_empty() {
+        g.rooms.remove(&code);
+    } else {
+        g.rooms.insert(code, room.clone());
+    }
     Ok(true)
 }
 

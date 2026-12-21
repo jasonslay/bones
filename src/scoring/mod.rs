@@ -269,8 +269,7 @@ pub fn can_keep_die(mode: GameMode, dice: &[u8], index: usize) -> bool {
     full_hand_special(mode, dice)
 }
 
-/// True if some non-empty selection scores and, when `on_board`, keeps
-/// `score + turn_points + kept` at or under `win_score` (auto-wins always count).
+/// True if at least one scoring selection fits the limit or wins automatically.
 pub fn has_playable_keep(
     mode: GameMode,
     dice: &[u8],
@@ -285,50 +284,38 @@ pub fn has_playable_keep(
     }
     for mask in 1usize..(1usize << n) {
         let indices: Vec<usize> = (0..n).filter(|i| (mask & (1 << i)) != 0).collect();
-        let Some(held) = score_held(mode, dice, &indices) else {
-            continue;
-        };
-        if held.auto_win {
-            return true;
-        }
-        if held.points == 0 {
-            continue;
-        }
-        if !on_board {
-            return true;
-        }
-        let pending = turn_points.saturating_add(held.points);
-        if score.saturating_add(pending) <= win_score {
+        if selection_playable(
+            mode,
+            dice,
+            &indices,
+            score,
+            turn_points,
+            on_board,
+            win_score,
+        ) {
             return true;
         }
     }
     false
 }
 
-/// Whether a scored selection is usable while on the board (exact `win_score` cap).
+/// The exact-score cap applies even before boarding. Board status is kept in
+/// the shared scoring API for compatibility; it only affects banking minimums.
 pub fn selection_playable(
     mode: GameMode,
     dice: &[u8],
     selected: &[usize],
     score: u32,
     turn_points: u32,
-    on_board: bool,
+    _on_board: bool,
     win_score: u32,
 ) -> bool {
     let Some(held) = score_held(mode, dice, selected) else {
         return false;
     };
-    if held.auto_win {
-        return true;
-    }
-    if held.points == 0 {
-        return false;
-    }
-    if !on_board {
-        return true;
-    }
-    let pending = turn_points.saturating_add(held.points);
-    score.saturating_add(pending) <= win_score
+    held.auto_win
+        || u64::from(score) + u64::from(turn_points) + u64::from(held.points)
+            <= u64::from(win_score)
 }
 
 #[cfg(test)]

@@ -166,7 +166,7 @@ export function canKeepDie(mode, dice, index) {
   return fullHandSpecial(mode, dice);
 }
 
-/** True if some non-empty scoring selection stays at or under `winScore` when on the board. */
+/** True if some non-empty scoring selection fits, including on the first turn. */
 export function hasPlayableKeep(
   mode,
   dice,
@@ -183,30 +183,102 @@ export function hasPlayableKeep(
       if (mask & (1 << i)) indices.push(i);
     }
     const held = scoreHeld(mode, dice, indices);
-    if (!held) continue;
-    if (held.autoWin) return true;
-    if (!(held.points > 0)) continue;
-    if (!onBoard) return true;
-    const pending = turnPoints + held.points;
-    if (score + pending <= winScore) return true;
+    if (selectionPlayable(held, score, turnPoints, onBoard, winScore)) return true;
   }
   return false;
 }
 
-/** Whether a scored selection is usable while on the board (exact win cap). */
+/** The exact win cap applies even before a player's first bank. */
 export function selectionPlayable(
   held,
   score,
   turnPoints,
-  onBoard,
+  _onBoard,
   winScore,
 ) {
   if (!held) return false;
   if (held.autoWin) return true;
   if (!(held.points > 0)) return false;
-  if (!onBoard) return true;
   const pending = turnPoints + held.points;
   return score + pending <= winScore;
+}
+
+/** Preview a roll or bank before sending the selected indices to the server. */
+export function turnPreview(game, player, selected) {
+  const { mode, dice = [], turn_points: turn, awaiting_keep: picking, win_score: limit } = game;
+  const held = picking ? scoreHeld(mode, dice, selected) : null;
+  const points = turn + (held?.points ?? 0);
+  const autoWin = !!held?.autoWin;
+  const playable = picking
+    ? selectionPlayable(held, player.score, turn, player.on_board, limit)
+    : player.score + points <= limit;
+  const shortfall = player.on_board || autoWin ? 0 : Math.max(0, game.board_threshold - points);
+  // A partial group can be selected without actually contributing to the keep.
+  const used = picking ? (held?.used.length ?? 0) : (game.selected?.length ?? 0);
+  const full = diceCountForMode(mode);
+  const count = game.bust ? full : (dice.length - used || full);
+  return {
+    points,
+    count,
+    shortfall,
+    autoWin,
+    overLimit: !!held && !playable,
+    canRoll: playable && !autoWin,
+    canBank: autoWin || (playable && points > 0 && shortfall === 0),
+    mulligan: !player.on_board && !picking && turn === 0 && count === full,
+  };
+}
+
+// Only the cheapest possible keep matters for whether a roll busts. An
+// automatic win needs no room; a blank (Infinity) alone can earn a mulligan.
+function cheapestKeep(mode, counts, count) {
+  if (counts.includes(diceCountForMode(mode))) return 0;
+  if (counts[5]) return 50;
+  if (counts[1]) return 100;
+  const triple = counts.findIndex((n) => n >= 3);
+  if (triple >= 0) return threeOfAKindValue(triple);
+  if (mode === "farkle") return farkleSpecial(counts, count)?.points ?? Infinity;
+  return Infinity;
+}
+
+const rollDistributions = new Map();
+
+function rollDistribution(mode, count) {
+  const key = `${mode}:${count}`;
+  if (rollDistributions.has(key)) return rollDistributions.get(key);
+  // Visit each sorted hand once (at most 462), weighting by its permutations.
+  const frequencies = new Map();
+  const counts = Array(7).fill(0);
+  function visit(firstFace, size, ways) {
+    if (size === count) {
+      const cost = cheapestKeep(mode, counts, count);
+      frequencies.set(cost, (frequencies.get(cost) ?? 0) + ways);
+      return;
+    }
+    for (let face = firstFace; face <= 6; face++) {
+      counts[face]++;
+      visit(face, size + 1, ways * (size + 1) / counts[face]);
+      counts[face]--;
+    }
+  }
+  visit(1, 0, 1);
+  rollDistributions.set(key, frequencies);
+  return frequencies;
+}
+
+/** Exact probability of busting on the next roll, including any automatic re-roll. */
+export function bustOdds(mode, count, room, mulligan = false) {
+  const full = diceCountForMode(mode);
+  if (!Number.isInteger(count) || count < 1 || count > full) return null;
+  const frequencies = rollDistribution(mode, count);
+  const total = 6 ** count;
+  const blankCount = frequencies.get(Infinity) ?? 0;
+  let overCount = 0;
+  for (const [cost, ways] of frequencies) {
+    if (cost > 0 && cost > room && cost < Infinity) overCount += ways;
+  }
+  const bust = (overCount + blankCount) / total;
+  return mulligan && count === full ? (overCount + blankCount * bust) / total : bust;
 }
 
 /** @deprecated UI helper — prefer scoreHeld(mode, dice, indices). */

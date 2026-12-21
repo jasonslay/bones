@@ -9,12 +9,14 @@ fn ping_pong_wire_format() {
     let pong: ClientMessage = serde_json::from_str(r#"{"type":"pong"}"#).unwrap();
     assert!(matches!(pong, ClientMessage::Pong));
     let sync: ClientMessage = serde_json::from_str(r#"{"type":"sync"}"#).unwrap();
-    assert!(matches!(sync, ClientMessage::Sync));
+    assert!(matches!(sync, ClientMessage::Sync { version: None }));
 }
 
 fn sample_view() -> GameView {
     GameView {
         code: "ABC12".into(),
+        version: 7,
+        log_after: None,
         invite_path: "/g/ABC12".into(),
         phase: GamePhase::Playing,
         mode: GameMode::Bones,
