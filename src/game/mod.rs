@@ -31,6 +31,8 @@ pub struct GameRooms {
 pub struct Room {
     pub code: String,
     pub host_id: Uuid,
+    #[serde(default)]
+    pub host_grace_until_ms: Option<u64>,
     pub players: Vec<Player>,
     pub phase: GamePhase,
     #[serde(default)]
@@ -242,6 +244,7 @@ impl Room {
         Self {
             code,
             host_id: host.id,
+            host_grace_until_ms: None,
             players: vec![host],
             phase: GamePhase::Lobby,
             mode,
@@ -478,6 +481,7 @@ impl Room {
     fn retarget_player_id(&mut self, old_id: Uuid, new_id: Uuid) {
         if self.host_id == old_id {
             self.host_id = new_id;
+            self.host_grace_until_ms = None;
         }
         if self.winner_id == Some(old_id) {
             self.winner_id = Some(new_id);
@@ -504,6 +508,7 @@ impl Room {
             return false;
         }
         self.host_id = next.id;
+        self.host_grace_until_ms = None;
         true
     }
 
@@ -518,6 +523,7 @@ impl Room {
                 .find(|p| p.id != departed && !p.forfeited)
         {
             self.host_id = next.id;
+            self.host_grace_until_ms = None;
         }
     }
 

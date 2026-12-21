@@ -15,6 +15,7 @@ pub type PlayerRooms = Arc<Mutex<HashMap<Uuid, String>>>;
 /// How long the Bevy thread may sleep while still refreshing `/readyz`.
 pub const BEVY_IDLE_WAKE: Duration = Duration::from_millis(400);
 const ROOM_TTL_MS: u64 = crate::store::ROOM_TTL_SECS * 1_000;
+const HOST_GRACE_MS: u64 = 60_000;
 
 #[derive(Component)]
 struct LastChange(u64);
@@ -532,6 +533,12 @@ fn join_or_reclaim(
         Err("Game already in progress".into())
     };
 
+    if next
+        .host_grace_until_ms
+        .is_none_or(|t| t <= crate::game::now_ms())
+    {
+        next.ensure_human_host();
+    }
     if let Err(message) = result.and_then(|()| commit_room(world, channels, next)) {
         send(channels, player_id, ServerMessage::Error { message });
         return;
@@ -833,6 +840,24 @@ fn maintain_rooms(world: &mut World, channels: &NetChannels, now: u64) {
             delete_local_room(world, &code);
         }
     }
+    let handoffs: Vec<_> = world
+        .query::<(Entity, &Room)>()
+        .iter(world)
+        .filter(|(_, room)| {
+            room.host_grace_until_ms
+                .is_some_and(|deadline| deadline <= now)
+                && room
+                    .players
+                    .iter()
+                    .any(|p| !p.is_bot && p.connected && !p.forfeited)
+        })
+        .map(|(entity, room)| (entity, room.clone()))
+        .collect();
+    for (entity, mut room) in handoffs {
+        if room.ensure_human_host() {
+            commit_scheduled(world, channels, entity, room);
+        }
+    }
 }
 
 fn player_room_code(channels: &NetChannels, player_id: Uuid) -> Option<String> {
@@ -1026,6 +1051,9 @@ fn disconnect_seat(world: &mut World, channels: &NetChannels, code: String, play
     };
     let mut next = room.clone();
     next.players[idx].connected = false;
+    if next.host_id == player_id {
+        next.host_grace_until_ms = Some(crate::game::now_ms() + HOST_GRACE_MS);
+    }
     next.status_message = format!("{} disconnected", next.players[idx].name);
     if commit_room(world, channels, next).is_ok() {
         broadcast_room(world, channels, &code);

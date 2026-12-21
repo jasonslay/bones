@@ -422,3 +422,41 @@ fn idle_room_cleanup_preserves_live_seats_until_expiry() {
             .any(|m| matches!(m, ServerMessage::Error { message } if message == "Game not found"))
     );
 }
+
+#[test]
+fn host_can_reconnect_during_grace_but_not_take_control_back_after_handoff() {
+    let (mut app, channels, host, guest, code, _, _) = two_player_table();
+    let entity = app.world().resource::<GameRooms>().by_code[&code];
+    let seat_key = app.world().get::<Room>(entity).unwrap().players[0].seat_key;
+    let reclaim = |app: &mut App| {
+        let id = Uuid::new_v4();
+        push(
+            &channels,
+            id,
+            ClientMessage::JoinGame {
+                code: code.clone(),
+                name: "Host".into(),
+                seat_key,
+            },
+        );
+        app.update();
+        id
+    };
+    mark_disconnected(app.world_mut(), &channels, host);
+    let deadline = app
+        .world()
+        .get::<Room>(entity)
+        .unwrap()
+        .host_grace_until_ms
+        .unwrap();
+    maintain_rooms(app.world_mut(), &channels, deadline - 2_000);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, host);
+    let back = reclaim(&mut app);
+    maintain_rooms(app.world_mut(), &channels, deadline);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, back);
+    mark_disconnected(app.world_mut(), &channels, back);
+    maintain_rooms(app.world_mut(), &channels, deadline + 2_000);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, guest);
+    reclaim(&mut app);
+    assert_eq!(app.world().get::<Room>(entity).unwrap().host_id, guest);
+}
