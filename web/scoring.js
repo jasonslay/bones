@@ -166,7 +166,7 @@ export function canKeepDie(mode, dice, index) {
   return fullHandSpecial(mode, dice);
 }
 
-/** True if some non-empty scoring selection stays at or under `winScore` when on the board. */
+/** True if some non-empty scoring selection fits, including on the first turn. */
 export function hasPlayableKeep(
   mode,
   dice,
@@ -183,28 +183,22 @@ export function hasPlayableKeep(
       if (mask & (1 << i)) indices.push(i);
     }
     const held = scoreHeld(mode, dice, indices);
-    if (!held) continue;
-    if (held.autoWin) return true;
-    if (!(held.points > 0)) continue;
-    if (!onBoard) return true;
-    const pending = turnPoints + held.points;
-    if (score + pending <= winScore) return true;
+    if (selectionPlayable(held, score, turnPoints, onBoard, winScore)) return true;
   }
   return false;
 }
 
-/** Whether a scored selection is usable while on the board (exact win cap). */
+/** The exact win cap applies even before a player's first bank. */
 export function selectionPlayable(
   held,
   score,
   turnPoints,
-  onBoard,
+  _onBoard,
   winScore,
 ) {
   if (!held) return false;
   if (held.autoWin) return true;
   if (!(held.points > 0)) return false;
-  if (!onBoard) return true;
   const pending = turnPoints + held.points;
   return score + pending <= winScore;
 }

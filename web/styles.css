@@ -736,6 +736,14 @@ textarea:focus { box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35); }
   box-shadow: 0 0 0 3px rgba(212, 168, 75, 0.35);
 }
 
+.lobby-field input[aria-invalid="true"] { border-color: var(--danger); }
+.field-error:empty { display: none; }
+.field-error {
+  color: #ffb4a8;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 .lobby-settings.readonly .mode-option {
   cursor: default;
 }

@@ -594,8 +594,8 @@ function renderGame() {
   renderScoreboard(g);
   updateTurnScore(g);
   renderDice(g);
-  renderActions(g);
   renderLobbySettings(g);
+  renderActions(g);
   renderLobbyBots(g);
   renderGameLog(g);
   renderRules(g);
@@ -788,7 +788,7 @@ function rulesForGame(g) {
   const sharedTail = [
     "Seat order and who opens each round are set when the game starts (shuffle optional); play goes around the table in that order",
     "Not on the board yet? A blank opening roll gets one automatic mulligan re-roll that turn",
-    `First to <strong>exactly ${limit}</strong> wins`,
+    `Reach <strong>exactly ${limit}</strong> to win, even on your first bank. If every scoring choice goes over, you bust`,
     `On the board? You can always steal leftover dice — even if it would go over ${limit} (roll a scoring die to bust and burn the points; otherwise they keep the bank)`,
     idle,
   ];
@@ -869,6 +869,8 @@ function renderLobbySettings(g) {
   const note = $("lobby-settings-note");
   if (note) note.classList.toggle("hidden", isHost);
 
+  // Keep a host's invalid draft visible across table refreshes until corrected.
+  if (isHost && invalidLobbyCode === g.code) return;
   lobbySettingsSyncing = true;
   const mode = gameMode(g);
   document.querySelectorAll('input[name="game-mode"]').forEach((input) => {
@@ -908,6 +910,7 @@ function renderLobbySettings(g) {
     }
   }
   lobbySettingsSyncing = false;
+  validateLobbyLimit(g);
 }
 
 const BOT_DIFFICULTIES = [
@@ -1008,6 +1011,7 @@ function renderLobbyBots(g) {
 }
 
 let lobbySettingsSyncing = false;
+let invalidLobbyCode = null;
 
 function currentLobbyMode() {
   const checked = document.querySelector('input[name="game-mode"]:checked');
@@ -1045,15 +1049,34 @@ function currentBoardThreshold() {
   return parseBoardThreshold($("board-threshold")?.value);
 }
 
-function parseWinScore(raw, fallback = DEFAULT_WIN_SCORE) {
-  if (raw == null || String(raw).trim() === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.round(n);
+function validateLobbyLimit(g) {
+  const win = $("win-score");
+  const limit = win.valueAsNumber;
+  const minimum = 2 * currentBoardThreshold();
+  let error = "";
+  if (!win.disabled) {
+    if (!(limit > 0) || limit % 50 !== 0) {
+      error = "Game limit must be a positive multiple of 50.";
+    } else if (limit > Number(win.max)) {
+      error = `Game limit cannot exceed ${formatScore(win.max)}.`;
+    } else if (limit < minimum) {
+      error = `Use at least ${formatScore(Math.ceil(minimum / 50) * 50)} (2× the board minimum).`;
+    }
+  }
+  invalidLobbyCode = error ? g.code : null;
+  win.setCustomValidity(error);
+  win.setAttribute("aria-invalid", String(!!error));
+  const message = $("win-score-error");
+  if (message.textContent !== error) message.textContent = error;
+  return !error;
 }
 
-function currentWinScore() {
-  return parseWinScore($("win-score")?.value);
+function refreshLobbyLimit() {
+  const g = state.game;
+  if (g?.phase !== "lobby") return;
+  const valid = validateLobbyLimit(g);
+  renderActions(g);
+  return valid;
 }
 
 function setBoardThresholdValue(el, value) {
@@ -1081,11 +1104,13 @@ function nudgeBoardThreshold(delta) {
   setBoardThresholdValue(el, Math.max(0, next));
 }
 
-function nudgeWinScore(delta) {
+function nudgeWinScore(delta, from) {
   const el = $("win-score");
   if (!el || el.disabled) return;
-  const next = parseWinScore(el.value) + delta;
-  setWinScoreValue(el, Math.max(1, next));
+  const step = Number(el.step);
+  const current = from ?? (el.valueAsNumber || DEFAULT_WIN_SCORE);
+  const next = Math.round(current / step) * step + delta;
+  setWinScoreValue(el, Math.min(Number(el.max), Math.max(step, next)));
 }
 
 function isTypedBoardInput(e) {
@@ -1098,10 +1123,11 @@ function sendLobbySettings() {
   if (lobbySettingsSyncing) return;
   const g = state.game;
   if (!g || g.phase !== "lobby" || g.you_are !== g.host_id) return;
+  if (!refreshLobbyLimit()) return;
   const mode = currentLobbyMode();
   const idle_timeout_secs = currentIdleTimeoutSecs();
   const board_threshold = currentBoardThreshold();
-  const win_score = currentWinScore();
+  const win_score = $("win-score").valueAsNumber;
   const shuffle_player_order = !!$("shuffle-player-order")?.checked;
   const sameIdle =
     (g.idle_timeout_secs == null && idle_timeout_secs == null) ||
@@ -1188,14 +1214,14 @@ function currentPlayer(g) {
   return g.players?.find((p) => p.id === g.you_are) || null;
 }
 
-/** Selection is usable for roll/bank (scores, and won't go over the limit if on the board). */
+/** Check the acting player's cap, including when watching someone else's roll. */
 function selectionPlayable(g, held) {
-  const me = currentPlayer(g);
+  const player = actingPlayer(g);
   return heldPlayableUnderCap(
     held,
-    me?.score ?? 0,
+    player?.score ?? 0,
     g.turn_points,
-    !!me?.on_board,
+    !!player?.on_board,
     winScore(g),
   );
 }
@@ -1415,7 +1441,9 @@ function actionSpecs(g) {
             : `Need ${need} more players to start.`,
         );
       }
-      btn("start", "Start game", "start_game", { disabled: g.players.length < 2 });
+      btn("start", "Start game", "start_game", {
+        disabled: g.players.length < 2 || invalidLobbyCode === g.code,
+      });
     } else {
       note("wait-host", "Waiting for host to start…");
     }
@@ -1721,6 +1749,7 @@ async function boot() {
         }
       }
       boardThreshold.dataset.boardLast = boardThreshold.value;
+      refreshLobbyLimit();
     });
     boardThreshold.addEventListener("change", () => {
       if (String(boardThreshold.value).trim() === "") {
@@ -1744,21 +1773,14 @@ async function boot() {
       if (!isTypedBoardInput(e)) {
         const prev = Number(winScoreInput.dataset.winLast);
         const next = Number(winScoreInput.value);
-        if (Number.isFinite(prev) && Number.isFinite(next) && Math.abs(next - prev) === 1) {
-          const nudged = prev + (next - prev) * WIN_SCORE_NUDGE;
-          setWinScoreValue(winScoreInput, Math.max(1, nudged));
+        if (prev > 0 && next > 0 && Math.abs(next - prev) === Number(winScoreInput.step)) {
+          nudgeWinScore(Math.sign(next - prev) * WIN_SCORE_NUDGE, prev);
         }
       }
       winScoreInput.dataset.winLast = winScoreInput.value;
+      refreshLobbyLimit();
     });
-    winScoreInput.addEventListener("change", () => {
-      if (String(winScoreInput.value).trim() === "") {
-        setWinScoreValue(winScoreInput, DEFAULT_WIN_SCORE);
-      } else {
-        winScoreInput.dataset.winLast = winScoreInput.value;
-      }
-      sendLobbySettings();
-    });
+    winScoreInput.addEventListener("change", sendLobbySettings);
   }
 
   setInterval(renderTimer, 250);
