@@ -1,15 +1,11 @@
-//! Computer players for multiplayer testing.
+//! Computer players use the same public dice and legal actions as human players.
+
+mod strategy;
 
 use crate::game::Room;
 use crate::protocol::{BotDifficulty, DEFAULT_BOT_BUST_DELAY_MS, DEFAULT_BOT_DELAY_MS, GamePhase};
-use crate::scoring::{score_held, selection_playable};
+use strategy::{Strategy, keeps};
 use uuid::Uuid;
-
-fn difficulty_for(room: &Room, player_id: Uuid) -> BotDifficulty {
-    room.player_index(player_id)
-        .map(|i| room.players[i].bot_difficulty)
-        .unwrap_or(BotDifficulty::Normal)
-}
 
 pub fn delay_ms() -> u64 {
     std::env::var("BONES_BOT_DELAY_MS")
@@ -45,184 +41,85 @@ pub enum BotAction {
 }
 
 pub fn decide(room: &Room, player_id: Uuid) -> Option<BotAction> {
+    if room.acting_player_id() != Some(player_id) {
+        return None;
+    }
+    let actor = room.player_index(player_id)?;
+    let me = &room.players[actor];
     match room.phase {
         GamePhase::StealWindow => {
-            if room.acting_player_id() != Some(player_id) {
-                return None;
+            let pending = room.pending_bank.as_ref()?;
+            if !me.on_board || !(1..room.dice_count()).contains(&pending.leftover) {
+                return Some(BotAction::DeclineSteal);
             }
-            Some(
-                if should_steal(room, player_id, difficulty_for(room, player_id)) {
-                    BotAction::Steal
-                } else {
-                    BotAction::DeclineSteal
-                },
-            )
-        }
-        GamePhase::Playing => {
-            if room.current_player().is_some_and(|p| p.id == player_id) {
-                Some(decide_playing_turn(room, player_id))
+            let banker = &room.players[room.player_index(pending.player_id)?];
+            let banker_gap = room.win_score.saturating_sub(banker.score);
+            let steal = if me.bot_difficulty == BotDifficulty::Easy {
+                (pending.leftover <= 2 && pending.points >= 200)
+                    || (pending.leftover <= 3 && pending.points >= 400)
+                    || (pending.leftover <= 4 && banker_gap.saturating_sub(pending.points) <= 300)
             } else {
-                None
+                Strategy::new(room, actor).steal(pending, banker_gap)
+            };
+            Some(if steal {
+                BotAction::Steal
+            } else {
+                BotAction::DeclineSteal
+            })
+        }
+        GamePhase::Playing if !room.awaiting_keep => Some(BotAction::Roll {
+            keep_indices: vec![],
+        }),
+        GamePhase::Playing => {
+            let gap = room
+                .win_score
+                .saturating_sub(me.score)
+                .saturating_sub(room.turn_points);
+            let mut choices = Vec::new();
+            for held in keeps(room.mode, &room.dice) {
+                if held.auto_win || held.points == gap {
+                    return Some(BotAction::Bank { indices: held.used });
+                }
+                if held.points < gap {
+                    choices.push(held);
+                }
+            }
+            if me.bot_difficulty == BotDifficulty::Hard {
+                return Strategy::new(room, actor).play(room, choices);
+            }
+            if me.bot_difficulty == BotDifficulty::Normal {
+                // Normal takes the biggest legal score, then banks on a short or solid turn.
+                let held = choices
+                    .into_iter()
+                    .max_by_key(|h| (h.points, h.used.len()))?;
+                let total = room.turn_points + held.points;
+                let left = room.dice.len() - held.used.len();
+                if room.bank_total_legal(total) && (!me.on_board || left <= 1 || total >= 400) {
+                    return Some(BotAction::Bank { indices: held.used });
+                }
+                return Some(BotAction::Roll {
+                    keep_indices: held.used,
+                });
+            }
+
+            // Easy takes the smallest scoring keep and banks conservatively.
+            let held = choices
+                .into_iter()
+                .min_by_key(|h| (h.points, std::cmp::Reverse(h.used.len())))?;
+            let total = room.turn_points + held.points;
+            let left = room.dice.len() - held.used.len();
+            if room.bank_total_legal(total)
+                && (!me.on_board || left <= 1 || total >= 250 || (left == 2 && total >= 150))
+            {
+                Some(BotAction::Bank { indices: held.used })
+            } else {
+                Some(BotAction::Roll {
+                    keep_indices: held.used,
+                })
             }
         }
         GamePhase::Lobby | GamePhase::Finished => None,
     }
-}
-
-fn decide_playing_turn(room: &Room, player_id: Uuid) -> BotAction {
-    let idx = room.player_index(player_id).expect("current bot");
-    let me = &room.players[idx];
-    if room.awaiting_keep && !room.dice.is_empty() && !room.bust_showing {
-        let difficulty = difficulty_for(room, player_id);
-        let Some((indices, held)) = best_keep(room, me.score, me.on_board, difficulty) else {
-            return BotAction::Roll {
-                keep_indices: vec![],
-            };
-        };
-        if held.auto_win {
-            return BotAction::Bank { indices };
-        }
-        let turn_total = room.turn_points.saturating_add(held.points);
-        let dice_left = room.dice.len().saturating_sub(held.used.len());
-        let can_bank = room.bank_total_legal(turn_total);
-
-        if can_bank
-            && should_bank_after_keep(
-                room,
-                me.on_board,
-                me.score,
-                turn_total,
-                dice_left,
-                difficulty,
-            )
-        {
-            return BotAction::Bank { indices };
-        }
-        return BotAction::Roll {
-            keep_indices: indices,
-        };
-    }
-    BotAction::Roll {
-        keep_indices: vec![],
-    }
-}
-
-/// When banking is legal, prefer ending the turn in these situations.
-fn should_bank_after_keep(
-    room: &Room,
-    on_board: bool,
-    score: u32,
-    turn_total: u32,
-    dice_left: usize,
-    difficulty: BotDifficulty,
-) -> bool {
-    if !on_board {
-        return turn_total >= room.board_threshold;
-    }
-    if score.saturating_add(turn_total) == room.win_score {
-        return true;
-    }
-    match difficulty {
-        BotDifficulty::Easy => {
-            dice_left == 0
-                || turn_total >= 250
-                || dice_left == 1
-                || (dice_left == 2 && turn_total >= 150)
-        }
-        BotDifficulty::Normal => dice_left == 0 || turn_total >= 400 || dice_left == 1,
-        BotDifficulty::Hard => {
-            dice_left == 0 || turn_total >= 600 || (dice_left == 1 && turn_total >= 350)
-        }
-    }
-}
-
-fn best_keep(
-    room: &Room,
-    score: u32,
-    on_board: bool,
-    difficulty: BotDifficulty,
-) -> Option<(Vec<usize>, crate::scoring::HeldScore)> {
-    let mode = room.mode;
-    let dice = &room.dice;
-    let n = dice.len();
-    let mut best: Option<(Vec<usize>, crate::scoring::HeldScore)> = None;
-    for mask in 1usize..(1usize << n) {
-        let indices: Vec<usize> = (0..n).filter(|i| (mask & (1 << i)) != 0).collect();
-        let Some(held) = score_held(mode, dice, &indices) else {
-            continue;
-        };
-        if held.auto_win {
-            return Some((indices, held));
-        }
-        if held.points == 0 {
-            continue;
-        }
-        if !selection_playable(
-            mode,
-            dice,
-            &indices,
-            score,
-            room.turn_points,
-            on_board,
-            room.win_score,
-        ) {
-            continue;
-        }
-        let replace = match &best {
-            None => true,
-            Some((_, prev)) => match difficulty {
-                BotDifficulty::Easy => {
-                    held.points < prev.points
-                        || (held.points == prev.points && held.used.len() > prev.used.len())
-                }
-                BotDifficulty::Normal | BotDifficulty::Hard => {
-                    held.points > prev.points
-                        || (held.points == prev.points && held.used.len() < prev.used.len())
-                }
-            },
-        };
-        if replace {
-            best = Some((indices, held));
-        }
-    }
-    best
-}
-
-fn should_steal(room: &Room, player_id: Uuid, difficulty: BotDifficulty) -> bool {
-    let Some(pending) = &room.pending_bank else {
-        return false;
-    };
-    let Some(idx) = room.player_index(player_id) else {
-        return false;
-    };
-    let me = &room.players[idx];
-    if !me.on_board {
-        return false;
-    }
-    if pending.leftover == 0 {
-        return false;
-    }
-
-    let (left2, pts150, left3, pts300, win_gap, left4) = match difficulty {
-        BotDifficulty::Easy => (2, 200, 3, 400, 300, 4),
-        BotDifficulty::Normal => (2, 150, 3, 300, 500, 4),
-        BotDifficulty::Hard => (3, 100, 4, 200, 700, 5),
-    };
-
-    if pending.leftover <= left2 && pending.points >= pts150 {
-        return true;
-    }
-    if pending.leftover <= left3 && pending.points >= pts300 {
-        return true;
-    }
-    if let Some(banker_idx) = room.player_index(pending.player_id) {
-        let banker = &room.players[banker_idx];
-        let after = banker.score.saturating_add(pending.points);
-        if after >= room.win_score.saturating_sub(win_gap) && pending.leftover <= left4 {
-            return true;
-        }
-    }
-    false
 }
 
 fn try_apply(room: &mut Room, player_id: Uuid, action: BotAction) -> Result<(), String> {

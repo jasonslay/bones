@@ -376,7 +376,7 @@ impl Room {
         self.next_player_index_from(self.turn_index)
     }
 
-    fn next_player_index_from(&self, from: usize) -> usize {
+    pub(crate) fn next_player_index_from(&self, from: usize) -> usize {
         let n = self.players.len();
         if n == 0 {
             return 0;
