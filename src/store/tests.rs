@@ -32,7 +32,10 @@ fn create_update_and_conflict() {
     assert_eq!(room.version, 1);
     let mut stale = store.get("TSTRS").unwrap().unwrap();
     stale.version = 0;
+    stale.players.clear();
     assert!(!store.update(&mut stale).unwrap());
-    store.delete("TSTRS").unwrap();
+    assert!(store.get("TSTRS").unwrap().is_some());
+    room.players.clear();
+    assert!(store.update(&mut room).unwrap());
     assert!(store.get("TSTRS").unwrap().is_none());
 }

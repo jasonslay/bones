@@ -13,7 +13,7 @@ use valkey::aio::ConnectionManager;
 use valkey::{ErrorKind, Script, cmd};
 
 /// Room and seat keys expire this long after the last Valkey write.
-const ROOM_TTL_SECS: u64 = 3_600;
+pub(crate) const ROOM_TTL_SECS: u64 = 3_600;
 const CHANNEL: &str = "bones:rooms";
 
 #[cfg(test)]
@@ -141,21 +141,26 @@ impl StoreRef {
 
 // Valkey Lua scripts use `redis.call` (compatibility API).
 const SAVE_LUA: &str = r#"
+local incoming = cjson.decode(ARGV[1])
+local ttl = tonumber(ARGV[3])
 if ARGV[2] == 'new' then
-  local ok = redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', tonumber(ARGV[3]))
-  if not ok then return 0 end
+  if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
 else
   local raw = redis.call('GET', KEYS[1])
   if not raw then return 0 end
   local obj = cjson.decode(raw)
   if tostring(obj.version) ~= ARGV[2] then return 0 end
-  redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[3]))
+  if obj.log_token and obj.log_token ~= incoming.log_token then return 0 end
 end
-local ttl = tonumber(ARGV[3])
-local code = cjson.decode(ARGV[1]).code
-for i = 2, #KEYS do
-  redis.call('SET', KEYS[i], code, 'EX', ttl)
+if #incoming.players == 0 then
+  redis.call('DEL', KEYS[1])
+else
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', ttl)
+  for i = 2, #KEYS do
+    redis.call('SET', KEYS[i], incoming.code, 'EX', ttl)
+  end
 end
+redis.call('PUBLISH', ARGV[4], ARGV[5])
 return 1
 "#;
 
@@ -306,16 +311,25 @@ impl Store {
     async fn get_async(&self, code: &str) -> ValkeyResult<Option<Room>> {
         let mut conn = self.conn.clone();
         let raw: Option<String> = conn.get(Self::room_key(code)).await?;
-        Ok(raw.and_then(|s| serde_json::from_str(&s).ok()))
+        raw.map(|s| {
+            serde_json::from_str(&s)
+                .map_err(|e| ValkeyError::from((ErrorKind::Client, "room json", e.to_string())))
+        })
+        .transpose()
     }
 
     async fn save_async(&self, room: &Room, expected: Option<u64>) -> ValkeyResult<bool> {
         let json = serde_json::to_string(room)
             .map_err(|e| ValkeyError::from((ErrorKind::Client, "room json", e.to_string())))?;
-        let event = serde_json::to_string(&StoreEvent::Upsert {
-            room: Box::new(room.clone()),
-        })
-        .map_err(|e| ValkeyError::from((ErrorKind::Client, "event json", e.to_string())))?;
+        // Publish within the compare-and-set, in commit order. Reuse the room JSON.
+        let event = if room.players.is_empty() {
+            serde_json::to_string(&StoreEvent::Delete {
+                code: room.code.clone(),
+            })
+            .map_err(|e| ValkeyError::from((ErrorKind::Client, "event json", e.to_string())))?
+        } else {
+            format!(r#"{{"op":"upsert","room":{json}}}"#)
+        };
         let expected = match expected {
             None => "new".to_string(),
             Some(v) => v.to_string(),
@@ -330,12 +344,9 @@ impl Store {
         invoke.arg(&json);
         invoke.arg(expected);
         invoke.arg(ROOM_TTL_SECS);
+        invoke.arg(CHANNEL);
+        invoke.arg(event);
         let saved: i32 = invoke.invoke_async(&mut conn).await?;
-        if saved == 1
-            && let Err(err) = conn.publish::<_, _, i32>(CHANNEL, event).await
-        {
-            tracing::warn!("valkey publish: {err}");
-        }
         Ok(saved == 1)
     }
 

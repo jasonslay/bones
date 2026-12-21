@@ -2,7 +2,7 @@ use crate::game::{GameRooms, Player, Room, generate_code};
 use crate::protocol::{ClientMessage, GamePhase, ServerMessage, invite_path};
 use crate::store::{StoreEvent, StoreRef};
 use bevy::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -14,6 +14,23 @@ pub type PlayerRooms = Arc<Mutex<HashMap<Uuid, String>>>;
 
 /// How long the Bevy thread may sleep while still refreshing `/readyz`.
 pub const BEVY_IDLE_WAKE: Duration = Duration::from_millis(400);
+const ROOM_TTL_MS: u64 = crate::store::ROOM_TTL_SECS * 1_000;
+
+#[derive(Component)]
+struct LastChange(u64);
+
+#[derive(Component)]
+struct RetryAt(u64);
+
+fn can_run(world: &World, entity: Entity, now: u64) -> bool {
+    world.get::<RetryAt>(entity).is_none_or(|at| now >= at.0)
+}
+
+#[derive(Resource, Default)]
+struct Maintenance {
+    next_sweep_ms: u64,
+    pending_disconnects: Vec<(String, Uuid)>,
+}
 
 #[derive(Clone)]
 pub struct Wake {
@@ -95,10 +112,12 @@ pub fn timeout_due(world: &World) -> bool {
         .by_code
         .values()
         .any(|entity| {
-            world
-                .get::<Room>(*entity)
-                .and_then(|room| room.action_deadline_ms)
-                .is_some_and(|deadline| now >= deadline)
+            can_run(world, *entity, now)
+                && world
+                    .get::<Room>(*entity)
+                    .filter(|r| r.acting_player().is_some_and(|p| !p.is_bot))
+                    .and_then(|room| room.action_deadline_ms)
+                    .is_some_and(|deadline| now >= deadline)
         })
 }
 
@@ -109,10 +128,11 @@ pub fn bot_due(world: &World) -> bool {
         .by_code
         .values()
         .any(|entity| {
-            world
-                .get::<Room>(*entity)
-                .and_then(|room| room.bot_action_at_ms)
-                .is_some_and(|deadline| now >= deadline)
+            can_run(world, *entity, now)
+                && world
+                    .get::<Room>(*entity)
+                    .and_then(|room| room.bot_action_at_ms)
+                    .is_some_and(|deadline| now >= deadline)
         })
 }
 
@@ -124,7 +144,10 @@ pub fn next_idle_wait(world: &World) -> Duration {
         .values()
         .filter_map(|entity| {
             let room = world.get::<Room>(*entity)?;
-            room.action_deadline_ms.or(room.bot_action_at_ms)
+            room.action_deadline_ms
+                .into_iter()
+                .chain(room.bot_action_at_ms)
+                .min()
         })
         .min()
         .map(|deadline| deadline.saturating_sub(now));
@@ -143,18 +166,20 @@ pub struct BonesGamePlugin;
 
 impl Plugin for BonesGamePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<GameRooms>().add_systems(
-            Update,
-            (
-                touch_heartbeat,
-                process_net_commands,
-                process_log_lookups,
-                run_bot_turns,
-                check_forfeit_timeouts,
-                exit_on_shutdown,
-            )
-                .chain(),
-        );
+        app.init_resource::<GameRooms>()
+            .init_resource::<Maintenance>()
+            .add_systems(
+                Update,
+                (
+                    touch_heartbeat,
+                    process_net_commands,
+                    process_log_lookups,
+                    run_bot_turns,
+                    check_forfeit_timeouts,
+                    exit_on_shutdown,
+                )
+                    .chain(),
+            );
     }
 }
 
@@ -188,7 +213,7 @@ fn process_net_commands(world: &mut World) {
     let channels = world.resource::<NetChannels>().clone();
     crate::admin::drain_admin_ops(world, &channels.admin_queue);
     apply_remote_events(world, &channels);
-    pull_store_updates(world, &channels);
+    maintain_rooms(world, &channels, crate::game::now_ms());
 
     let mut batch = Vec::new();
     if let Ok(mut guard) = channels.commands.lock() {
@@ -199,12 +224,12 @@ fn process_net_commands(world: &mut World) {
     if let Ok(mut guard) = channels.disconnects.lock() {
         disconnected.append(&mut *guard);
     }
-    for player_id in disconnected {
-        mark_disconnected(world, &channels, player_id);
-    }
-
     for cmd in batch {
         handle_command(world, &channels, cmd.player_id, cmd.msg);
+    }
+    // A socket may have queued a join just before closing.
+    for player_id in disconnected {
+        mark_disconnected(world, &channels, player_id);
     }
 }
 
@@ -398,50 +423,34 @@ fn vacate_seat(world: &mut World, channels: &NetChannels, seat_key: Uuid, keep_c
         .map(|(code, entity)| (code.clone(), *entity))
         .collect();
 
-    let mut empty = Vec::new();
-    let mut dirty = Vec::new();
     for (code, entity) in targets {
-        let (old_id, _is_empty) = {
-            let Some(mut room) = world.get_mut::<Room>(entity) else {
-                continue;
-            };
-            let Some(pair) = room.vacate_seat(seat_key) else {
-                continue;
-            };
-            if pair.1 {
-                empty.push((code.clone(), entity));
-            } else {
-                dirty.push(code.clone());
-            }
-            pair
+        let Some(room) = world.get::<Room>(entity) else {
+            continue;
         };
+        if room.seat_index(seat_key).is_none() {
+            continue;
+        }
+        let mut next = room.clone();
+        let Some((old_id, empty)) = next.vacate_seat(seat_key) else {
+            continue;
+        };
+        if let Err(message) = commit_room(world, channels, next) {
+            send(channels, old_id, ServerMessage::Error { message });
+            continue;
+        }
         if let Ok(mut map) = channels.player_rooms.lock()
             && map.get(&old_id).is_some_and(|c| c == &code)
         {
             map.remove(&old_id);
         }
-        if let Some(store) = &channels.store {
+        if let Some(store) = &channels.store
+            && keep_code.is_none()
+        {
             let _ = store.del_seat(seat_key);
         }
-    }
-
-    if !empty.is_empty() {
-        let mut rooms = world.resource_mut::<GameRooms>();
-        for (code, _) in &empty {
-            rooms.by_code.remove(code);
+        if !empty {
+            broadcast_room(world, channels, &code);
         }
-    }
-    for (code, entity) in &empty {
-        if let Some(store) = &channels.store
-            && let Err(err) = store.delete(code)
-        {
-            tracing::warn!("valkey delete {code}: {err}");
-        }
-        world.despawn(*entity);
-    }
-    for code in dirty {
-        persist_existing(world, channels, &code);
-        broadcast_room(world, channels, &code);
     }
 }
 
@@ -494,47 +503,36 @@ fn join_or_reclaim(
         return;
     };
 
-    let result = {
-        let mut room = world.get_mut::<Room>(entity).unwrap();
-        let mut next = room.clone();
-        let applied = if next.seat_index(seat_key).is_some() {
-            next.reclaim_seat(seat_key, player_id, name).map(|old_id| {
-                if let Ok(mut map) = channels.player_rooms.lock() {
-                    map.remove(&old_id);
-                }
-            })
-        } else if next.phase == GamePhase::Lobby {
-            if next.players.len() >= crate::protocol::MAX_PLAYERS {
-                Err("Game is full".into())
-            } else {
-                next.players.push(Player {
-                    id: player_id,
-                    seat_key,
-                    name,
-                    score: 0,
-                    on_board: false,
-                    connected: true,
-                    forfeited: false,
-                    bot_difficulty: crate::protocol::BotDifficulty::Normal,
-                    is_bot: false,
-                });
-                next.status_message = format!(
-                    "{} joined — {} player(s).",
-                    next.players.last().unwrap().name,
-                    next.players.len()
-                );
-                Ok(())
-            }
+    let mut next = world.get::<Room>(entity).unwrap().clone();
+    let result = if next.seat_index(seat_key).is_some() {
+        next.reclaim_seat(seat_key, player_id, name).map(|_| ())
+    } else if next.phase == GamePhase::Lobby {
+        if next.players.len() >= crate::protocol::MAX_PLAYERS {
+            Err("Game is full".into())
         } else {
-            Err("Game already in progress".into())
-        };
-        if applied.is_ok() {
-            *room = next;
+            next.players.push(Player {
+                id: player_id,
+                seat_key,
+                name,
+                score: 0,
+                on_board: false,
+                connected: true,
+                forfeited: false,
+                bot_difficulty: crate::protocol::BotDifficulty::Normal,
+                is_bot: false,
+            });
+            next.status_message = format!(
+                "{} joined — {} player(s).",
+                next.players.last().unwrap().name,
+                next.players.len()
+            );
+            Ok(())
         }
-        applied
+    } else {
+        Err("Game already in progress".into())
     };
 
-    if let Err(message) = result {
+    if let Err(message) = result.and_then(|()| commit_room(world, channels, next)) {
         send(channels, player_id, ServerMessage::Error { message });
         return;
     }
@@ -545,7 +543,6 @@ fn join_or_reclaim(
     {
         tracing::warn!("valkey seat: {err}");
     }
-    persist_existing(world, channels, code);
     track_membership(channels, player_id, code);
     send(
         channels,
@@ -616,24 +613,16 @@ fn with_room_mut(
         return;
     };
 
-    let result = {
-        let mut room = world.get_mut::<Room>(entity).unwrap();
-        let mut next = room.clone();
-        match f(&mut next) {
-            Ok(()) => {
-                next.schedule_bot_turn(crate::bot::schedule_delay_ms(&next));
-                *room = next;
-                Ok(())
-            }
-            Err(message) => Err(message),
-        }
-    };
+    let mut next = world.get::<Room>(entity).unwrap().clone();
+    let result = f(&mut next).and_then(|()| {
+        next.schedule_bot_turn(crate::bot::schedule_delay_ms(&next));
+        commit_room(world, channels, next)
+    });
 
     if let Err(message) = result {
         send(channels, player_id, ServerMessage::Error { message });
         return;
     }
-    persist_existing(world, channels, &code);
     broadcast_room(world, channels, &code);
 }
 
@@ -667,11 +656,7 @@ fn insert_new_room(world: &mut World, channels: &NetChannels, player: Player) ->
                 }
             }
         }
-        let entity = world.spawn(room).id();
-        world
-            .resource_mut::<GameRooms>()
-            .by_code
-            .insert(code.clone(), entity);
+        upsert_room(world, room);
         return Some(code);
     }
     None
@@ -679,13 +664,25 @@ fn insert_new_room(world: &mut World, channels: &NetChannels, player: Player) ->
 
 fn upsert_room(world: &mut World, room: Room) -> Entity {
     let code = room.code.clone();
+    let changed = LastChange(crate::game::now_ms());
     if let Some(entity) = world.resource::<GameRooms>().by_code.get(&code).copied() {
-        if let Some(mut existing) = world.get_mut::<Room>(entity) {
-            *existing = room;
+        // Reclaims replace connection IDs, including on another replica.
+        if let Some(previous) = world.get::<Room>(entity)
+            && let Ok(mut map) = world.resource::<NetChannels>().player_rooms.lock()
+        {
+            for player in &previous.players {
+                if room.player_index(player.id).is_none() && map.get(&player.id) == Some(&code) {
+                    map.remove(&player.id);
+                }
+            }
         }
+        world
+            .entity_mut(entity)
+            .remove::<RetryAt>()
+            .insert((room, changed));
         entity
     } else {
-        let entity = world.spawn(room).id();
+        let entity = world.spawn((room, changed)).id();
         world
             .resource_mut::<GameRooms>()
             .by_code
@@ -698,6 +695,22 @@ fn delete_local_room(world: &mut World, code: &str) {
     if let Some(entity) = world.resource_mut::<GameRooms>().by_code.remove(code) {
         world.despawn(entity);
     }
+    let channels = world.resource::<NetChannels>();
+    if let Ok(mut map) = channels.player_rooms.lock() {
+        map.retain(|pid, table| {
+            if table == code {
+                send(
+                    channels,
+                    *pid,
+                    ServerMessage::Error {
+                        message: "Game not found".into(),
+                    },
+                );
+                return false;
+            }
+            true
+        });
+    }
 }
 
 fn load_store_room(
@@ -706,7 +719,18 @@ fn load_store_room(
     code: &str,
 ) -> Result<Option<Entity>, String> {
     match store.get(code)? {
-        Some(room) => Ok(Some(upsert_room(world, room))),
+        Some(room) => {
+            if let Some(&entity) = world.resource::<GameRooms>().by_code.get(code)
+                && world.get::<Room>(entity).is_some_and(|local| {
+                    local.log_token == room.log_token && local.version >= room.version
+                })
+            {
+                return Ok(Some(entity));
+            }
+            let entity = upsert_room(world, room);
+            broadcast_room(world, world.resource::<NetChannels>(), code);
+            Ok(Some(entity))
+        }
         None => {
             delete_local_room(world, code);
             Ok(None)
@@ -714,30 +738,34 @@ fn load_store_room(
     }
 }
 
-fn persist_existing(world: &mut World, channels: &NetChannels, code: &str) {
-    let Some(store) = &channels.store else {
-        return;
-    };
-    let Some(entity) = world.resource::<GameRooms>().by_code.get(code).copied() else {
-        return;
-    };
-    let reload = {
-        let Some(mut room) = world.get_mut::<Room>(entity) else {
-            return;
-        };
-        match store.update(&mut room) {
-            Ok(true) => false,
-            Ok(false) => true,
+/// Never expose a speculative roll, seat, or score. A conflicting command
+/// must be reconsidered against the winning state, not silently replayed.
+fn commit_room(world: &mut World, channels: &NetChannels, mut next: Room) -> Result<(), String> {
+    if let Some(store) = &channels.store {
+        match store.update(&mut next) {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = load_store_room(world, store, &next.code);
+                return Err("Table changed — please try again".into());
+            }
             Err(err) => {
-                tracing::warn!("valkey update {code}: {err}");
-                false
+                tracing::warn!("valkey update {}: {err}", next.code);
+                return Err("Could not save to the table — please try again".into());
             }
         }
-    };
-    if reload {
-        tracing::debug!("valkey conflict on {code}; reloading");
-        let _ = load_store_room(world, store, code);
+    } else {
+        next.version += 1;
     }
+    if next.players.is_empty() {
+        // The last player left intentionally; don't report an expired table.
+        if let Ok(mut map) = channels.player_rooms.lock() {
+            map.retain(|_, code| *code != next.code);
+        }
+        delete_local_room(world, &next.code);
+    } else {
+        upsert_room(world, next);
+    }
+    Ok(())
 }
 
 fn apply_remote_events(world: &mut World, channels: &NetChannels) {
@@ -749,52 +777,61 @@ fn apply_remote_events(world: &mut World, channels: &NetChannels) {
         match event {
             StoreEvent::Upsert { room } => {
                 let code = room.code.clone();
-                let incoming = room.version;
-                let skip = world
+                let local = world
                     .resource::<GameRooms>()
                     .by_code
                     .get(&code)
-                    .and_then(|e| world.get::<Room>(*e))
-                    .is_some_and(|local| local.version >= incoming);
+                    .and_then(|e| world.get::<Room>(*e));
+                if let Some(local) = local {
+                    if local.log_token != room.log_token {
+                        // Codes are reusable. Ask the store which table is current.
+                        if let Some(store) = &channels.store {
+                            let _ = load_store_room(world, store, &code);
+                        }
+                        continue;
+                    }
+                    if local.version >= room.version {
+                        continue;
+                    }
+                }
                 upsert_room(world, *room);
-                if !skip {
-                    broadcast_room(world, channels, &code);
+                broadcast_room(world, channels, &code);
+            }
+            StoreEvent::Delete { code } => {
+                if let Some(store) = &channels.store {
+                    let _ = load_store_room(world, store, &code);
+                } else {
+                    delete_local_room(world, &code);
                 }
             }
-            StoreEvent::Delete { code } => delete_local_room(world, &code),
         }
     }
 }
 
-fn pull_store_updates(world: &mut World, channels: &NetChannels) {
-    let Some(store) = &channels.store else {
+fn maintain_rooms(world: &mut World, channels: &NetChannels, now: u64) {
+    let mut maintenance = world.resource_mut::<Maintenance>();
+    if now < maintenance.next_sweep_ms {
         return;
-    };
-    let mut codes = Vec::new();
-    if let Ok(map) = channels.player_rooms.lock() {
-        for code in map.values() {
-            if !codes.iter().any(|c| c == code) {
-                codes.push(code.clone());
-            }
-        }
     }
-    for code in codes {
-        let Ok(Some(incoming)) = store.get(&code) else {
-            continue;
-        };
-        let newer = world
-            .resource::<GameRooms>()
-            .by_code
-            .get(&code)
-            .and_then(|entity| world.get::<Room>(*entity))
-            .map(|local| incoming.version > local.version)
-            .unwrap_or(true);
-        if !newer {
-            continue;
+    maintenance.next_sweep_ms = now + 1_000;
+    for (code, id) in std::mem::take(&mut maintenance.pending_disconnects) {
+        disconnect_seat(world, channels, code, id);
+    }
+    let expired: Vec<_> = world
+        .query::<(&Room, &LastChange)>()
+        .iter(world)
+        .filter(|(_, changed)| now.saturating_sub(changed.0) >= ROOM_TTL_MS)
+        .map(|(room, _)| room.code.clone())
+        .collect();
+    for code in expired {
+        if let Some(store) = &channels.store {
+            // A missed pub/sub event must not evict a live table.
+            if let Ok(Some(entity)) = load_store_room(world, store, &code) {
+                world.entity_mut(entity).insert(LastChange(now));
+            }
+        } else {
+            delete_local_room(world, &code);
         }
-        let code = incoming.code.clone();
-        upsert_room(world, incoming);
-        broadcast_room(world, channels, &code);
     }
 }
 
@@ -849,31 +886,45 @@ pub fn broadcast_room(world: &World, channels: &NetChannels, code: &str) {
     let Some(room) = world.get::<Room>(entity) else {
         return;
     };
-    let mut players: HashSet<Uuid> = room.players.iter().map(|p| p.id).collect();
-    if let Ok(map) = channels.player_rooms.lock() {
-        for (pid, room_code) in map.iter() {
-            if room_code == code {
-                players.insert(*pid);
-            }
+    for player in &room.players {
+        if player.is_bot || !player.connected {
+            continue;
+        }
+        let pid = player.id;
+        if let Some(tx) = channels
+            .outbound
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&pid).cloned())
+        {
+            let _ = tx.send(ServerMessage::State(Box::new(room.view_for(pid))));
         }
     }
-    for pid in players {
-        let view = room.view_for(pid);
-        send(channels, pid, ServerMessage::State(Box::new(view)));
+}
+
+fn commit_scheduled(world: &mut World, channels: &NetChannels, entity: Entity, next: Room) {
+    let code = next.code.clone();
+    if commit_room(world, channels, next).is_ok() {
+        broadcast_room(world, channels, &code);
+    } else if let Ok(mut entity) = world.get_entity_mut(entity) {
+        // An overdue timer must not spin the game loop when storage is down.
+        entity.insert(RetryAt(crate::game::now_ms() + 1_000));
     }
 }
 
 fn run_bot_turns(world: &mut World) {
     let channels = world.resource::<NetChannels>().clone();
     let now = crate::game::now_ms();
-    let rooms: Vec<(String, Entity)> = world
+    let rooms: Vec<Entity> = world
         .resource::<GameRooms>()
         .by_code
-        .iter()
-        .map(|(code, entity)| (code.clone(), *entity))
+        .values()
+        .copied()
         .collect();
-    let mut dirty = Vec::new();
-    for (code, entity) in rooms {
+    for entity in rooms {
+        if !can_run(world, entity, now) {
+            continue;
+        }
         if let Some(mut room) = world.get_mut::<Room>(entity)
             && room.bot_action_at_ms.is_none()
             && room
@@ -890,7 +941,7 @@ fn run_bot_turns(world: &mut World) {
         if !should_run {
             continue;
         }
-        let changed = {
+        let mut next = {
             let Some(mut room) = world.get_mut::<Room>(entity) else {
                 continue;
             };
@@ -902,48 +953,31 @@ fn run_bot_turns(world: &mut World) {
                 room.clear_bot_schedule();
                 continue;
             }
-            room.bot_action_at_ms = None;
-            crate::bot::act_with_context(&mut room, Some(&code), actor);
-            if room.acting_player().is_some_and(|p| p.is_bot) {
-                let delay = crate::bot::schedule_delay_ms(&room);
-                room.schedule_bot_turn(delay);
-            }
-            true
+            let mut next = room.clone();
+            next.clear_bot_schedule();
+            crate::bot::act(&mut next, actor);
+            next
         };
-        if changed {
-            persist_existing(world, &channels, &code);
-            dirty.push(code);
-        }
-    }
-    for code in dirty {
-        broadcast_room(world, &channels, &code);
+        next.schedule_bot_turn(crate::bot::schedule_delay_ms(&next));
+        commit_scheduled(world, &channels, entity, next);
     }
 }
 
 fn check_forfeit_timeouts(world: &mut World) {
     let channels = world.resource::<NetChannels>().clone();
     let now = crate::game::now_ms();
-    let rooms: Vec<(String, Entity)> = world
-        .resource::<GameRooms>()
-        .by_code
-        .iter()
-        .map(|(code, entity)| (code.clone(), *entity))
+    let due: Vec<_> = world
+        .query::<(Entity, &Room)>()
+        .iter(world)
+        .filter(|(e, room)| {
+            room.action_deadline_ms.is_some_and(|d| now >= d) && can_run(world, *e, now)
+        })
+        .map(|(e, room)| (e, room.clone()))
         .collect();
-    let mut dirty = Vec::new();
-    for (code, entity) in rooms {
-        let timed_out = {
-            let Some(mut room) = world.get_mut::<Room>(entity) else {
-                continue;
-            };
-            room.check_timeout(now)
-        };
-        if timed_out {
-            persist_existing(world, &channels, &code);
-            dirty.push(code);
+    for (entity, mut next) in due {
+        if next.check_timeout(now) {
+            commit_scheduled(world, &channels, entity, next);
         }
-    }
-    for code in dirty {
-        broadcast_room(world, &channels, &code);
     }
 }
 
@@ -965,11 +999,15 @@ pub fn mark_disconnected(world: &mut World, channels: &NetChannels, player_id: U
             .player_rooms
             .lock()
             .ok()
-            .and_then(|m| m.get(&player_id).cloned())
+            .and_then(|mut m| m.remove(&player_id))
     };
     let Some(code) = code else {
         return;
     };
+    disconnect_seat(world, channels, code, player_id);
+}
+
+fn disconnect_seat(world: &mut World, channels: &NetChannels, code: String, player_id: Uuid) {
     let entity = {
         let rooms = world.resource::<GameRooms>();
         rooms.by_code.get(&code).copied()
@@ -977,26 +1015,26 @@ pub fn mark_disconnected(world: &mut World, channels: &NetChannels, player_id: U
     let Some(entity) = entity else {
         return;
     };
-    let changed = if let Some(mut room) = world.get_mut::<Room>(entity) {
-        if let Some(idx) = room.player_index(player_id) {
-            if room.players[idx].connected {
-                room.players[idx].connected = false;
-                room.status_message = format!("{} disconnected", room.players[idx].name);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    if !changed {
+    let Some(room) = world.get::<Room>(entity) else {
         return;
+    };
+    let Some(idx) = room
+        .player_index(player_id)
+        .filter(|&i| room.players[i].connected)
+    else {
+        return;
+    };
+    let mut next = room.clone();
+    next.players[idx].connected = false;
+    next.status_message = format!("{} disconnected", next.players[idx].name);
+    if commit_room(world, channels, next).is_ok() {
+        broadcast_room(world, channels, &code);
+    } else {
+        world
+            .resource_mut::<Maintenance>()
+            .pending_disconnects
+            .push((code, player_id));
     }
-    persist_existing(world, channels, &code);
-    broadcast_room(world, channels, &code);
 }
 
 #[cfg(test)]
