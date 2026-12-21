@@ -404,6 +404,13 @@ function resumeIfNeeded() {
   if (socketLooksAlive()) {
     const bound = (state.boundCode || state.game?.code || "").trim().toUpperCase();
     if (!bound || bound === code) return;
+  } else if (state.ws?.readyState === WebSocket.OPEN) {
+    try {
+      state.ws.close();
+    } catch {
+      /* half-open; close handler will reclaim */
+    }
+    return;
   }
   scheduleReconnect("Rejoining your table…");
 }
@@ -468,18 +475,26 @@ function onServer(msg) {
       }
       // fall through with game_created handling
       /* falls through */
-    case "game_created":
+    case "game_created": {
       if (msg.type === "game_created") {
         state.awaitingGameCreated = false;
       }
-      state.boundCode = String(msg.code || "").toUpperCase();
+      const joinedCode = String(msg.code || "").toUpperCase();
+      state.boundCode = joinedCode;
       state.reconnecting = false;
-      state.pendingTable = true;
       applyInvite(msg.code, msg.invite_path);
       rememberRoom(msg.code);
-      openTableShell(msg.code, msg.invite_path);
+      const alreadySeated =
+        state.game && String(state.game.code || "").toUpperCase() === joinedCode;
+      if (alreadySeated) {
+        state.pendingTable = false;
+      } else {
+        state.pendingTable = true;
+        openTableShell(msg.code, msg.invite_path);
+      }
       queueMicrotask(() => requestSync());
       break;
+    }
     case "state": {
       const code = String(msg.code || "").toUpperCase();
       if (!code) break;
@@ -1586,6 +1601,7 @@ async function onActionClick(ev) {
   }
   if (!socketLooksAlive() && (state.boundCode || state.game?.code || lastRoomCode())) {
     scheduleReconnect("Connection lost — reclaiming your seat…");
+    toast("Reconnecting…");
     return;
   }
   const indices = [...state.selected].sort((a, b) => a - b);
