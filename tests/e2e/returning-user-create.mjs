@@ -4,7 +4,7 @@
 import { chromium, devices } from "playwright-core";
 
 const STALE_SEED = {
-  "bones-room": "ZZZZZ",
+  "bones-room": "00000",
   "bones-name": "Returning",
   "bones-seat": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
 };
@@ -67,7 +67,7 @@ export async function returningUserInvitePath(browser, baseUrl) {
     sock.on("framereceived", (f) => ws.recv.push(f.payload));
   });
   const origin = baseUrl.replace(/\/$/, "");
-  await page.goto(`${origin}/g/ZZZZZ`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${origin}/g/${STALE_SEED["bones-room"]}`, { waitUntil: "domcontentloaded" });
   await page.fill("#player-name", "Returning");
   await page.click('button[name="intent"][value="create"]');
   await page.waitForSelector("#screen-game:not(.hidden)", { timeout: 15_000 });
@@ -90,17 +90,7 @@ export async function returningUserAfterRejoinError(browser, baseUrl) {
     sock.on("framereceived", (f) => ws.recv.push(f.payload));
   });
   await page.goto(baseUrl, { waitUntil: "networkidle" });
-  await page.waitForFunction(
-    () => {
-      const err = document.querySelector("#home-error")?.textContent || "";
-      return (
-        /gone|not found|That table/i.test(err) ||
-        !document.querySelector("#screen-home")?.classList.contains("hidden")
-      );
-    },
-    null,
-    { timeout: 12_000 },
-  );
+  await page.locator("#home-error", { hasText: /gone|not found/i }).waitFor({ timeout: 12_000 });
   await page.click('button[name="intent"][value="create"]');
   await page.waitForSelector("#screen-game:not(.hidden)", { timeout: 15_000 });
   const recvTypes = ws.recv.map((s) => JSON.parse(s).type);
@@ -110,65 +100,28 @@ export async function returningUserAfterRejoinError(browser, baseUrl) {
   }
 }
 
-/**
- * Returning user + slow WS welcome during Create: hardened client must show an error
- * before the 8s connect timeout (exit 0). Main leaves home blank (exit 1).
- */
-export async function assertCreateSurfacesFailure(baseUrl) {
-  const browser = await chromium.launch();
-  const context = await browser.newContext();
-  await seedReturningUser(context);
-  await context.addInitScript(() => {
-    globalThis.__BONES_CREATE_WATCHDOG_MS = 2500;
-  });
-  const page = await context.newPage();
-  let welcomesHeld = 0;
-  await page.routeWebSocket(/\/ws$/, (route) => {
-    const server = route.connectToServer();
-    server.onMessage((message) => {
-      const text =
-        typeof message === "string" ? message : Buffer.from(message).toString("utf8");
-      try {
-        const msg = JSON.parse(text);
-        if (msg?.type === "welcome") {
-          welcomesHeld += 1;
-          if (welcomesHeld >= 2) {
-            setTimeout(() => route.send(text), 20_000);
-            return;
-          }
-        }
-      } catch {
-        /* forward */
-      }
-      route.send(text);
-    });
-    route.onMessage((message) => {
-      const text =
-        typeof message === "string" ? message : Buffer.from(message).toString("utf8");
-      server.send(text);
-    });
-  });
-  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-  await page.waitForTimeout(600);
-  await page.fill("#player-name", "Returning");
-  await page.click('button[name="intent"][value="create"]');
+/** A stalled welcome during Create should surface an error and allow a retry. */
+export async function assertCreateSurfacesFailure(browser, baseUrl) {
+  const page = await browser.newPage();
   try {
-    await page.waitForFunction(
-      () => {
-        const err = (document.querySelector("#home-error")?.textContent || "").trim();
-        return err.length > 0;
-      },
-      null,
-      { timeout: 5_000 },
-    );
-    await browser.close();
-    return true;
-  } catch {
-    const onHome = await page.locator("#screen-home").evaluate((el) => !el.classList.contains("hidden"));
-    const err = (await page.locator("#home-error").textContent()).trim();
-    await browser.close();
-    if (onHome && !err) return false;
-    throw new Error(`unexpected state onHome=${onHome} err=${err}`);
+    await seedReturningUser(page.context());
+    await page.addInitScript(() => {
+      globalThis.__BONES_CREATE_WATCHDOG_MS = 1000;
+    });
+    let attempts = 0;
+    await page.routeWebSocket(/\/ws$/, (route) => {
+      // Let auto-rejoin finish; only withhold the first Create welcome.
+      if (++attempts !== 2) route.connectToServer();
+    });
+    await page.goto(baseUrl);
+    await page.locator("#home-error", { hasText: /gone|not found/i }).waitFor();
+    await page.click('button[name="intent"][value="create"]');
+    await page.locator("#home-error", { hasText: "Could not create" }).waitFor({ timeout: 5_000 });
+    await page.evaluate(() => delete globalThis.__BONES_CREATE_WATCHDOG_MS);
+    await page.click('button[name="intent"][value="create"]');
+    await page.waitForSelector("#lobby-bots:not(.hidden)", { timeout: 10_000 });
+  } finally {
+    await page.close();
   }
 }
 
@@ -179,19 +132,19 @@ if (runCli) {
   const browser = await chromium.launch();
   try {
     if (mode === "surfaces-failure") {
-      const ok = await assertCreateSurfacesFailure(baseUrl);
-      process.exit(ok ? 0 : 1);
+      await assertCreateSurfacesFailure(browser, baseUrl);
+    } else {
+      await returningUserCreate(browser, baseUrl, { width: 1280, height: 800 }, "desktop");
+      const mobile = devices["iPhone 13"];
+      await returningUserCreate(
+        browser,
+        baseUrl,
+        { width: 375, height: mobile.viewport.height, isMobile: true, hasTouch: true },
+        "mobile",
+      );
+      await returningUserInvitePath(browser, baseUrl);
+      await returningUserAfterRejoinError(browser, baseUrl);
     }
-    await returningUserCreate(browser, baseUrl, { width: 1280, height: 800 }, "desktop");
-    const mobile = devices["iPhone 13"];
-    await returningUserCreate(
-      browser,
-      baseUrl,
-      { width: 375, height: mobile.viewport.height, isMobile: true, hasTouch: true },
-      "mobile",
-    );
-    await returningUserInvitePath(browser, baseUrl);
-    await returningUserAfterRejoinError(browser, baseUrl);
     console.log("returning-user-create ok");
   } finally {
     await browser.close();
