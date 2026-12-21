@@ -91,6 +91,20 @@ fn default_win_score() -> u32 {
     DEFAULT_WIN_SCORE
 }
 
+fn validate_win_score(win_score: u32, board_threshold: u32) -> Result<(), String> {
+    if win_score == 0 || !win_score.is_multiple_of(50) {
+        return Err("Game limit must be a positive multiple of 50".into());
+    }
+    let min_win = board_threshold.saturating_mul(2);
+    if win_score < min_win {
+        return Err(format!(
+            "Game limit must be at least {} (2× on-the-board minimum)",
+            format_points(min_win)
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Player {
     pub id: Uuid,
@@ -711,16 +725,7 @@ impl Room {
             board_threshold
         };
         let win_score = win_score.unwrap_or(self.win_score);
-        if win_score == 0 {
-            return Err("Game limit must be at least 1".into());
-        }
-        let min_win = board_threshold.saturating_mul(2);
-        if win_score < min_win {
-            return Err(format!(
-                "Game limit must be at least {} (2× on-the-board minimum)",
-                format_points(min_win)
-            ));
-        }
+        validate_win_score(win_score, board_threshold)?;
         self.mode = mode;
         self.board_threshold = board_threshold;
         self.win_score = win_score;
@@ -755,6 +760,8 @@ impl Room {
         if self.players.len() < 2 {
             return Err("Need at least 2 players".into());
         }
+        // Older persisted lobbies may predate exact-score target validation.
+        validate_win_score(self.win_score, self.board_threshold)?;
         self.event_log.clear();
         self.log_seq = 0;
         self.phase = GamePhase::Playing;
@@ -832,10 +839,6 @@ impl Room {
     }
 
     fn apply_mulligan(&mut self, player_id: Uuid) -> Result<(), String> {
-        let name = self
-            .current_player()
-            .map(|p| p.name.clone())
-            .unwrap_or_default();
         let discarded = self.dice.clone();
         self.mulligan_used = true;
         let full = self.dice_count();
@@ -856,7 +859,11 @@ impl Room {
         self.bust_showing = false;
         self.resolve_rolled_dice(player_id, None)?;
         if self.bust_showing {
-            self.status_message = format!("Mulligan! Still nothing — {name} busted.");
+            self.status_message = if has_any_score(self.mode, &self.dice) {
+                format!("Mulligan! {}", self.status_message)
+            } else {
+                format!("Mulligan! Still nothing — {}", self.status_message)
+            };
         } else if self.winner_id.is_some() {
             self.mulligan_discarded = Some(discarded);
             if !self.status_message.starts_with("Mulligan!") {
@@ -1088,9 +1095,6 @@ impl Room {
             return Ok(());
         }
         let cur = self.current_player().ok_or("No current player")?;
-        if !cur.on_board {
-            return Ok(());
-        }
         let pending = self.turn_points.saturating_add(points);
         let new_score = cur.score.saturating_add(pending);
         if new_score > self.win_score {
@@ -1196,14 +1200,11 @@ impl Room {
             return Err("Nothing to bank".into());
         }
         let cur = self.current_player().ok_or("No current player")?;
-        if !cur.on_board {
-            if points < self.board_threshold {
-                return Err(format!(
-                    "Need at least {} in one turn to get on the board",
-                    format_points(self.board_threshold)
-                ));
-            }
-            return Ok(());
+        if !cur.on_board && points < self.board_threshold {
+            return Err(format!(
+                "Need at least {} in one turn to get on the board",
+                format_points(self.board_threshold)
+            ));
         }
         let new_score = cur.score.saturating_add(points);
         if new_score > self.win_score {
@@ -1245,30 +1246,12 @@ impl Room {
         let points = self.turn_points;
         let leftover = self.steal_leftover;
 
-        if !on_board {
-            let player = self.current_player_mut().unwrap();
-            player.score = points;
-            player.on_board = true;
-            self.status_message =
-                format!("{} is on the board with {}!", name, format_points(points));
-            self.record_log(
-                GameLogKind::OnBoard,
-                player_id,
-                &[],
-                &[],
-                Some(points),
-                Some(points),
-                "",
-            );
-            self.begin_next_turn(false);
-            return Ok(());
-        }
-
         let new_score = score + points;
         let win_score = self.win_score;
         if new_score == win_score {
             let player = self.current_player_mut().unwrap();
             player.score = win_score;
+            player.on_board = true;
             self.winner_id = Some(player_id);
             self.phase = GamePhase::Finished;
             self.clear_action_deadline();
@@ -1286,6 +1269,28 @@ impl Room {
                 Some(win_score),
                 "exact",
             );
+            return Ok(());
+        }
+
+        if !on_board {
+            let player = self.current_player_mut().unwrap();
+            player.score = new_score;
+            player.on_board = true;
+            self.status_message = format!(
+                "{} is on the board with {}!",
+                name,
+                format_points(new_score)
+            );
+            self.record_log(
+                GameLogKind::OnBoard,
+                player_id,
+                &[],
+                &[],
+                Some(points),
+                Some(new_score),
+                "",
+            );
+            self.begin_next_turn(false);
             return Ok(());
         }
 
@@ -1315,11 +1320,7 @@ impl Room {
             self.set_action_deadline();
             Ok(())
         } else {
-            let new_score = {
-                let player = self.current_player_mut().unwrap();
-                player.score += points;
-                player.score
-            };
+            self.current_player_mut().unwrap().score = new_score;
             self.status_message = format!(
                 "{} banks {}. Score: {}",
                 name,

@@ -72,6 +72,31 @@ fn bot_decisions_apply_without_error_on_rolled_hands() {
 }
 
 #[test]
+fn off_board_bots_take_the_only_legal_keep_to_win() {
+    for difficulty in [
+        BotDifficulty::Easy,
+        BotDifficulty::Normal,
+        BotDifficulty::Hard,
+    ] {
+        let mut room = Room::new("EXACT".into(), human("Host"));
+        room.add_bot().unwrap();
+        room.players[1].bot_difficulty = difficulty;
+        room.board_threshold = 0;
+        room.win_score = 50;
+        crate::game::with_forced_round_starter(1, || room.start().unwrap());
+        let bot = room.players[1].id;
+        crate::game::with_forced_rolls(vec![vec![1, 5, 2, 3, 4]], || {
+            room.roll(bot, vec![]).unwrap();
+        });
+        let action = decide(&room, bot).unwrap();
+        assert_eq!(action, BotAction::Bank { indices: vec![1] });
+        apply(&mut room, bot, action).unwrap();
+        assert_eq!(room.winner_id, Some(bot));
+        assert_eq!(room.players[1].score, 50);
+    }
+}
+
+#[test]
 fn all_bots_game_runs_to_completion() {
     crate::game::with_forced_rolls(vec![vec![4, 4, 4, 4, 4]], || {
         let mut room = Room::new("BOT2".into(), bot_player("Bot 1"));

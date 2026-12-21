@@ -176,6 +176,26 @@ fn invalid_board_threshold_rejected() {
 }
 
 #[test]
+fn game_limit_must_be_a_positive_multiple_of_fifty() {
+    let mut room = Room::new("LIMIT".into(), player("A"));
+    for limit in [0, 1, 99, 10_001, u32::MAX] {
+        let err = room
+            .update_settings(GameMode::Bones, None, 0, Some(limit), None)
+            .unwrap_err();
+        assert!(err.contains("multiple of 50"));
+        assert_eq!(room.win_score, DEFAULT_WIN_SCORE);
+        assert_eq!(room.board_threshold, 1_000);
+    }
+    room.players.push(player("B"));
+    room.win_score = 2_001; // Previously accepted, e.g. in a saved lobby.
+    assert!(room.start().is_err());
+    assert_eq!(room.phase, GamePhase::Lobby);
+    room.update_settings(GameMode::Bones, None, 0, Some(50), None)
+        .unwrap();
+    start_for_tests(&mut room);
+}
+
+#[test]
 fn switching_mode_resets_board_threshold_to_game_default() {
     let mut room = Room::new("SNAP".into(), player("A"));
     room.update_settings(GameMode::Bones, None, 2_000, None, None)
@@ -544,6 +564,81 @@ fn select_is_visible_to_other_players() {
     assert!(room.view_for(b).selected.is_empty());
     room.select(a, vec![0, 2]).unwrap();
     assert_eq!(room.selected, vec![0]);
+}
+
+#[test]
+fn first_bank_rejects_overshoot_and_wins_exactly_without_a_steal() {
+    let mut room = room_with_two();
+    let id = room.players[0].id;
+    room.players[1].on_board = true;
+    room.turn_points = 9_950;
+    room.dice = vec![1, 5];
+    room.awaiting_keep = true;
+    room.action_deadline_ms = Some(123);
+
+    assert!(!room.bank_total_legal(10_050));
+    assert!(room.keep(id, vec![0]).unwrap_err().contains("exactly"));
+    assert!(room.roll(id, vec![0]).unwrap_err().contains("exactly"));
+    assert!(room.bank(id, vec![0]).unwrap_err().contains("exactly"));
+    assert!(room.awaiting_keep);
+    assert_eq!(room.turn_points, 9_950);
+    assert!(!room.players[0].on_board);
+    assert_eq!(room.players[0].score, 0);
+
+    room.bank(id, vec![1]).unwrap();
+    assert_eq!(room.phase, GamePhase::Finished);
+    assert_eq!(room.winner_id, Some(id));
+    assert!(room.players[0].on_board);
+    assert_eq!(room.players[0].score, 10_000);
+    assert!(room.action_deadline_ms.is_none());
+    assert!(room.pending_bank.is_none());
+    assert_eq!(room.event_log().last().unwrap().kind, GameLogKind::Win);
+}
+
+#[test]
+fn first_bank_below_target_is_still_protected_from_steals() {
+    let mut room = room_with_two();
+    room.players[1].on_board = true;
+    room.dice = vec![1, 1, 1, 3, 6];
+    room.awaiting_keep = true;
+    room.bank(room.host_id, vec![0, 1, 2]).unwrap();
+    assert_eq!(room.phase, GamePhase::Playing);
+    assert_eq!(room.turn_index, 1);
+    assert!(room.pending_bank.is_none());
+    assert_eq!(room.players[0].score, 1_000);
+}
+
+#[test]
+fn off_board_overshoot_busts_even_on_a_mulligan() {
+    for reroll in [false, true] {
+        let mut room = room_with_two();
+        room.board_threshold = 0;
+        room.win_score = 50;
+        let mut rolls = vec![vec![1, 2, 3, 4, 6]];
+        if reroll {
+            rolls.insert(0, vec![2, 2, 3, 4, 6]);
+        }
+        with_forced_rolls(rolls, || room.roll(room.host_id, vec![]).unwrap());
+        assert!(room.bust_showing);
+        assert!(room.status_message.contains("going over"));
+        assert_eq!(room.turn_index, 1);
+        assert_eq!(room.players[0].score, 0);
+    }
+}
+
+#[test]
+fn full_set_still_wins_off_board_when_no_normal_keep_fits() {
+    for mode in [GameMode::Bones, GameMode::Farkle] {
+        let mut room = room_with_two();
+        room.mode = mode;
+        room.board_threshold = 0;
+        room.win_score = 50;
+        with_forced_rolls(vec![vec![6; room.dice_count()]], || {
+            room.roll(room.host_id, vec![]).unwrap();
+        });
+        assert_eq!(room.phase, GamePhase::Finished);
+        assert_eq!(room.winner_id, Some(room.host_id));
+    }
 }
 
 #[test]
