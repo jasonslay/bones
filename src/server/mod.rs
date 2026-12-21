@@ -243,7 +243,7 @@ async fn client_session(socket: WebSocket, state: AppState) {
 
     {
         let mut map = state.channels.outbound.lock().expect("outbound");
-        map.insert(player_id, tx);
+        map.insert(player_id, tx.into());
     }
 
     let _ = sink
@@ -316,9 +316,9 @@ async fn client_session(socket: WebSocket, state: AppState) {
                 }
                 Err(err) => {
                     if let Ok(map) = state.channels.outbound.lock()
-                        && let Some(tx) = map.get(&player_id)
+                        && let Some(outbox) = map.get(&player_id)
                     {
-                        let _ = tx.send(ServerMessage::Error {
+                        let _ = outbox.tx.send(ServerMessage::Error {
                             message: format!("Bad message: {err}"),
                         });
                     }

@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 
 fn bind(channels: &NetChannels, id: Uuid) -> mpsc::UnboundedReceiver<ServerMessage> {
     let (tx, rx) = mpsc::unbounded_channel();
-    channels.outbound.lock().unwrap().insert(id, tx);
+    channels.outbound.lock().unwrap().insert(id, tx.into());
     rx
 }
 
@@ -239,7 +239,7 @@ fn guest_receives_live_state_when_host_plays() {
     );
 }
 
-/// After `game_created`, the web client sends `sync` immediately. If Valkey has not
+/// After `game_created`, a client may send `sync` immediately. If Valkey has not
 /// caught up yet, `load_store_room` would see a miss and delete the in-memory room;
 /// `resync_player` must still answer from the local table.
 #[test]
@@ -281,7 +281,7 @@ fn sync_after_create_survives_lagging_valkey_read() {
     );
 
     let _ = take(&mut rx);
-    push(&channels, host, ClientMessage::Sync);
+    push(&channels, host, ClientMessage::Sync { version: None });
     app.update();
 
     let synced = take(&mut rx);
@@ -309,7 +309,7 @@ fn sync_resends_state_to_the_requester() {
     let _ = take(&mut host_rx);
     let _ = take(&mut guest_rx);
 
-    push(&channels, guest, ClientMessage::Sync);
+    push(&channels, guest, ClientMessage::Sync { version: None });
     app.update();
     assert!(take(&mut host_rx).is_empty(), "sync is a private snapshot");
     let synced = take(&mut guest_rx);
@@ -317,6 +317,65 @@ fn sync_resends_state_to_the_requester() {
         m,
         ServerMessage::State(view) if view.you_are == guest && view.phase == GamePhase::Playing
     )));
+}
+
+#[test]
+fn version_checks_are_quiet_and_deltas_recover_with_full_history() {
+    let (mut app, channels, host, guest, code, mut host_rx, mut guest_rx) = two_player_table();
+    let entity = app.world().resource::<GameRooms>().by_code[&code];
+    let version = app.world().get::<Room>(entity).unwrap().version;
+    push(
+        &channels,
+        guest,
+        ClientMessage::Sync {
+            version: Some(version),
+        },
+    );
+    app.update();
+    assert!(take(&mut guest_rx).is_empty());
+
+    push(&channels, host, ClientMessage::StartGame);
+    with_forced_round_starter(0, || app.update());
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after == Some(0) && v.event_log.len() == 1)
+    );
+    take(&mut host_rx);
+    push(&channels, host, ClientMessage::Roll { indices: vec![] });
+    crate::game::with_forced_rolls(vec![vec![1, 2, 3, 4, 5]], || app.update());
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after == Some(1) && v.event_log.len() == 1 && v.event_log[0].seq == 2)
+    );
+    assert!(
+        matches!(take(&mut host_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after.is_none() && v.event_log.len() == 2)
+    );
+    push(&channels, host, ClientMessage::Select { indices: vec![0] });
+    app.update();
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after == Some(2) && v.event_log.is_empty())
+    );
+    push(
+        &channels,
+        guest,
+        ClientMessage::Sync {
+            version: Some(version),
+        },
+    );
+    app.update();
+    assert!(
+        matches!(take(&mut guest_rx).as_slice(), [ServerMessage::State(v)]
+        if v.log_after.is_none() && v.event_log.len() == 2 && v.version == version + 3)
+    );
+    push(&channels, host, ClientMessage::EndGame);
+    push(&channels, host, ClientMessage::Rematch);
+    app.update();
+    assert!(
+        matches!(take(&mut guest_rx).last(), Some(ServerMessage::State(v))
+        if v.log_after.is_none() && v.event_log.is_empty())
+    );
 }
 
 #[test]

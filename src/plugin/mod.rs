@@ -9,8 +9,50 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use uuid::Uuid;
 
-pub type OutboundMap = Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ServerMessage>>>>;
+pub type OutboundMap = Arc<Mutex<HashMap<Uuid, Outbox>>>;
 pub type PlayerRooms = Arc<Mutex<HashMap<Uuid, String>>>;
+
+pub struct Outbox {
+    pub tx: mpsc::UnboundedSender<ServerMessage>,
+    cursor: Option<LogCursor>,
+}
+
+impl From<mpsc::UnboundedSender<ServerMessage>> for Outbox {
+    fn from(tx: mpsc::UnboundedSender<ServerMessage>) -> Self {
+        Self { tx, cursor: None }
+    }
+}
+
+struct LogCursor {
+    table: Uuid,
+    version: u64,
+    seq: u64,
+}
+
+impl LogCursor {
+    fn new(room: &Room) -> Self {
+        Self {
+            table: room.log_token,
+            version: room.version,
+            seq: room.event_log().last().map_or(0, |e| e.seq),
+        }
+    }
+
+    fn advance(&mut self, room: &Room) -> Option<u64> {
+        let next = Self::new(room);
+        // Send a snapshot at table boundaries, on rematch and across gaps.
+        let contiguous = self.table == next.table
+            && self.version + 1 == next.version
+            && self.seq <= next.seq
+            && room
+                .event_log()
+                .first()
+                .is_none_or(|e| e.seq <= self.seq + 1);
+        let after = contiguous.then_some(self.seq);
+        *self = next;
+        after
+    }
+}
 
 /// How long the Bevy thread may sleep while still refreshing `/readyz`.
 pub const BEVY_IDLE_WAKE: Duration = Duration::from_millis(400);
@@ -355,8 +397,8 @@ fn handle_command(world: &mut World, channels: &NetChannels, player_id: Uuid, ms
         ClientMessage::LeaveGame => {
             leave_player(world, channels, player_id);
         }
-        ClientMessage::Sync => {
-            resync_player(world, channels, player_id);
+        ClientMessage::Sync { version } => {
+            resync_player(world, channels, player_id, version);
         }
         ClientMessage::AddBot => {
             with_room_mut(world, channels, player_id, |room| {
@@ -868,7 +910,7 @@ fn player_room_code(channels: &NetChannels, player_id: Uuid) -> Option<String> {
         .and_then(|m| m.get(&player_id).cloned())
 }
 
-fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
+fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid, version: Option<u64>) {
     let Some(code) = player_room_code(channels, player_id) else {
         return;
     };
@@ -885,6 +927,15 @@ fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
     let Some(room) = world.get::<Room>(entity) else {
         return;
     };
+    if let Ok(mut map) = channels.outbound.lock()
+        && let Some(outbox) = map.get_mut(&player_id)
+        && (version.is_some() || outbox.cursor.is_some())
+    {
+        outbox.cursor = Some(LogCursor::new(room));
+    }
+    if version == Some(room.version) {
+        return;
+    }
     send(
         channels,
         player_id,
@@ -894,9 +945,9 @@ fn resync_player(world: &mut World, channels: &NetChannels, player_id: Uuid) {
 
 fn send(channels: &NetChannels, player_id: Uuid, msg: ServerMessage) {
     if let Ok(map) = channels.outbound.lock()
-        && let Some(tx) = map.get(&player_id)
+        && let Some(outbox) = map.get(&player_id)
     {
-        let _ = tx.send(msg);
+        let _ = outbox.tx.send(msg);
     }
 }
 
@@ -916,13 +967,16 @@ pub fn broadcast_room(world: &World, channels: &NetChannels, code: &str) {
             continue;
         }
         let pid = player.id;
-        if let Some(tx) = channels
-            .outbound
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&pid).cloned())
-        {
-            let _ = tx.send(ServerMessage::State(Box::new(room.view_for(pid))));
+        if let Some((tx, after)) = channels.outbound.lock().ok().and_then(|mut m| {
+            m.get_mut(&pid).map(|outbox| {
+                let after = outbox
+                    .cursor
+                    .as_mut()
+                    .and_then(|cursor| cursor.advance(room));
+                (outbox.tx.clone(), after)
+            })
+        }) {
+            let _ = tx.send(ServerMessage::State(Box::new(room.view_since(pid, after))));
         }
     }
 }

@@ -563,6 +563,11 @@ impl Room {
     }
 
     pub fn view_for(&self, you: Uuid) -> GameView {
+        self.view_since(you, None)
+    }
+
+    pub(crate) fn view_since(&self, you: Uuid, log_after: Option<u64>) -> GameView {
+        let start = log_after.map_or(0, |seq| self.event_log.partition_point(|e| e.seq <= seq));
         let you_forfeited = self
             .player_index(you)
             .is_some_and(|i| self.players[i].forfeited);
@@ -585,6 +590,8 @@ impl Room {
 
         GameView {
             code: self.code.clone(),
+            version: self.version,
+            log_after,
             invite_path: invite_path(&self.code),
             log_path: game_log_path(&self.code, self.log_token),
             phase: self.phase,
@@ -628,7 +635,7 @@ impl Room {
             message: self.status_message.clone(),
             winner_id: self.winner_id,
             action_deadline_ms: self.action_deadline_ms,
-            event_log: self.event_log.clone(),
+            event_log: self.event_log[start..].to_vec(),
         }
     }
 

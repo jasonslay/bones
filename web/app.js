@@ -133,7 +133,7 @@ function applyInvite(code, invitePath) {
     ? invitePath
     : `/g/${String(code).toUpperCase()}`;
   const url = `${location.origin}${path}`;
-  history.replaceState(null, "", path);
+  if (location.pathname !== path) history.replaceState(null, "", path);
   const input = $("invite-url");
   if (input) input.value = url;
   const room = $("room-code");
@@ -316,7 +316,8 @@ function scheduleReconnect(message, attempt = 0) {
 }
 
 function resumeIfNeeded() {
-  if (!socketLooksAlive()) scheduleReconnect("Rejoining your table…");
+  if (socketLooksAlive()) requestSync();
+  else scheduleReconnect("Rejoining your table…");
 }
 
 function send(msg) {
@@ -328,14 +329,14 @@ function send(msg) {
   scheduleReconnect("Connection lost — reclaiming your seat…");
 }
 
-function requestSync() {
+function requestSync(force = false) {
   const code = state.boundCode || state.game?.code;
   if (!code) return;
   if (!socketLooksAlive()) {
     scheduleReconnect();
     return;
   }
-  send({ type: "sync" });
+  send({ type: "sync", version: force ? undefined : state.game?.version });
 }
 
 function onServer(msg) {
@@ -376,7 +377,6 @@ function onServer(msg) {
         state.pendingTable = true;
         openTableShell(msg.code, msg.invite_path);
       }
-      queueMicrotask(() => requestSync());
       break;
     }
     case "state": {
@@ -391,6 +391,17 @@ function onServer(msg) {
           break;
         }
       }
+      const previous = state.game;
+      const sameSeat = previous?.log_path === msg.log_path && previous?.you_are === msg.you_are;
+      if (sameSeat && msg.version < previous.version) break;
+      if (msg.log_after != null) {
+        const last = previous?.event_log?.at(-1)?.seq ?? 0;
+        if (!sameSeat || previous.version + 1 !== msg.version || last !== msg.log_after) {
+          requestSync(true);
+          break;
+        }
+        msg.event_log = previous.event_log.concat(msg.event_log).slice(-120);
+      }
       state.boundCode = code;
       state.pendingTable = false;
       {
@@ -399,7 +410,8 @@ function onServer(msg) {
         const kept = (msg.selected || []).filter((i) =>
           canKeepDie(syncMode, msg.dice || [], i),
         );
-        const facesChanged = state._facesKey !== facesKey;
+        const facesChanged = !sameSeat || state._facesKey !== facesKey ||
+          previous.event_log?.at(-1)?.seq !== msg.event_log?.at(-1)?.seq;
         state._facesKey = facesKey;
         if (facesChanged || !isPickingKeep(msg)) {
           state.selected = new Set(kept);
@@ -410,8 +422,11 @@ function onServer(msg) {
       state.lastReportSnapshot = snapshotFromGame(msg);
       state.game = msg;
       state.reconnecting = false;
-      applyInvite(msg.code, msg.invite_path);
-      rememberRoom(msg.code);
+      if (!sameSeat) {
+        rememberRoom(msg.code);
+        // Opt in only after the complete first snapshot on this socket.
+        if (msg.version != null) queueMicrotask(() => requestSync());
+      }
       renderGame();
       renderTimer();
       break;
@@ -702,12 +717,13 @@ function renderGameLog(g) {
   if (!panel || !list) return;
   const inLobby = g.phase === "lobby";
   panel.classList.toggle("hidden", inLobby);
-  if (inLobby) return;
+  if (inLobby) {
+    list.replaceChildren();
+    delete list.dataset.lastSeq;
+    return;
+  }
 
   const entries = Array.isArray(g.event_log) ? g.event_log : [];
-  const ordered = [...entries].sort(
-    (a, b) => Number(b.seq || 0) - Number(a.seq || 0),
-  );
   if (count) {
     count.textContent = entries.length ? `(${entries.length})` : "";
   }
@@ -715,14 +731,15 @@ function renderGameLog(g) {
     empty.classList.toggle("hidden", entries.length > 0);
   }
 
-  const lastSeq = ordered.length ? Number(ordered[0].seq) : 0;
-  const wasOpen = panel.open;
-  const scrollTopBefore = list.scrollTop;
-  const atTop = list.scrollTop <= 48;
-
-  if (Number(list.dataset.lastSeq) === lastSeq && list.childElementCount === ordered.length) {
+  if (!panel.open) return;
+  const lastSeq = entries.at(-1)?.seq ?? 0;
+  if (list.dataset.table === g.log_path &&
+      Number(list.dataset.lastSeq) === lastSeq && list.childElementCount === entries.length) {
     return;
   }
+  const scrollTopBefore = list.scrollTop;
+  const atTop = list.scrollTop <= 48;
+  const ordered = [...entries].reverse();
 
   list.replaceChildren(
     ...ordered.map((entry) => {
@@ -774,11 +791,10 @@ function renderGameLog(g) {
   );
 
   list.dataset.lastSeq = String(lastSeq);
-  if (wasOpen) {
-    requestAnimationFrame(() => {
-      list.scrollTop = atTop ? 0 : scrollTopBefore;
-    });
-  }
+  list.dataset.table = g.log_path;
+  requestAnimationFrame(() => {
+    list.scrollTop = atTop ? 0 : scrollTopBefore;
+  });
 }
 
 function rulesForGame(g) {
@@ -1784,7 +1800,9 @@ async function boot() {
   }
 
   setInterval(renderTimer, 250);
-  setInterval(requestSync, 1_000);
+  $("game-log").addEventListener("toggle", () => {
+    if (state.game) renderGameLog(state.game);
+  });
 
   const onForeground = () => {
     if (document.visibilityState === "visible") resumeIfNeeded();

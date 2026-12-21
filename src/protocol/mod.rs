@@ -115,8 +115,11 @@ pub enum ClientMessage {
     Forfeit,
     Rematch,
     LeaveGame,
-    /// Quiet snapshot request — same as a refresh without reclaiming the seat.
-    Sync,
+    /// A version opts this socket into incremental logs. Omit to force a full snapshot.
+    Sync {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u64>,
+    },
     AddBot,
     RemoveBot {
         player_id: Uuid,
@@ -154,6 +157,11 @@ pub enum ServerMessage {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameView {
     pub code: String,
+    #[serde(default)]
+    pub version: u64,
+    /// If present, append event_log to the log ending at this sequence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_after: Option<u64>,
     pub invite_path: String,
     pub phase: GamePhase,
     pub mode: GameMode,
